@@ -166,12 +166,15 @@
         in: header
         required: false
         description: |
-          Embed list sent as a request header. `recall` adds the recall to the
+          Embed list sent as a request header. `item` and `item.biblio` are
+          embedded in the created checkout. `recall` adds the recall to the
           payload of the `recalled` confirmation
         type: array
         items:
           type: string
           enum:
+            - item
+            - item.biblio
             - recall
         collectionFormat: csv
       - name: remember_confirmations

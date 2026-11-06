@@ -457,7 +457,7 @@ subtest 'get_availability() tests' => sub {
 
 subtest 'add() tests' => sub {
 
-    plan tests => 76;
+    plan tests => 80;
 
     $schema->storage->txn_begin;
 
@@ -542,6 +542,14 @@ subtest 'add() tests' => sub {
     $t->post_ok( $url => json => { external_id => $item->barcode, patron_id => $patron_id } )
         ->status_is(201)
         ->json_is( '/item_id' => $item->id );
+
+    # Embeds
+    $item = $builder->build_sample_item;
+    $t->post_ok(
+        $url => { 'x-koha-embed' => 'item,item.biblio' } => json => { item_id => $item->id, patron_id => $patron_id } )
+        ->status_is(201)
+        ->json_is( '/item/external_id'  => $item->barcode )
+        ->json_is( '/item/biblio/title' => $item->biblio->title );
 
     # Library
     $item = $builder->build_sample_item;
