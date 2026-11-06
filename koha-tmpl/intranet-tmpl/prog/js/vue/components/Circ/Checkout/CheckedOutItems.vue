@@ -1,0 +1,151 @@
+<template>
+    <div v-if="checkouts.length" id="checkouts-session">
+        <h2>{{ $__("Checked out in this session") }}</h2>
+        <table class="table table-striped" id="checkouts-session-table">
+            <thead>
+                <tr>
+                    <th>{{ $__("Due date") }}</th>
+                    <th>{{ $__("Title") }}</th>
+                    <th>{{ $__("Barcode") }}</th>
+                    <th>{{ $__("Status / Messages") }}</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr
+                    v-for="(entry, index) in checkouts"
+                    :key="index"
+                    :class="rowClass(entry)"
+                >
+                    <td>{{ formatDateTime(entry.checkout?.due_date) }}</td>
+                    <td>
+                        <template v-if="biblio(entry)">
+                            <a
+                                :href="`/cgi-bin/koha/catalogue/detail.pl?biblionumber=${biblio(entry).biblio_id}`"
+                                >{{ biblio(entry).title }}</a
+                            >
+                            <span v-if="biblio(entry).author">
+                                {{ $__("by") }} {{ biblio(entry).author }}</span
+                            >
+                        </template>
+                    </td>
+                    <td>
+                        <a
+                            v-if="entry.checkout?.item"
+                            :href="`/cgi-bin/koha/catalogue/moredetail.pl?biblionumber=${entry.checkout.item.biblio_id}&itemnumber=${entry.checkout.item.item_id}`"
+                            >{{ entry.checkout.item.external_id }}</a
+                        >
+                        <span v-else>{{ entry._barcode }}</span>
+                    </td>
+                    <td>
+                        <span
+                            v-if="entry._status === 'checked_out'"
+                            :class="{
+                                'audio-alert-success':
+                                    audioAlerts && index === 0,
+                            }"
+                        >
+                            {{ $__("Checked out") }}
+                        </span>
+                        <span v-else-if="entry._status === 'dismissed'">
+                            {{ $__("Not checked out") }}
+                        </span>
+                        <span v-else-if="entry._status === 'error'">
+                            {{ $__("Not checked out:") }} {{ entry._error }}
+                        </span>
+                        <span v-else-if="entry._status === 'blocked'">
+                            {{ $__("Blocked") }}
+                        </span>
+                        <span
+                            v-else-if="entry._status === 'pending_confirmation'"
+                        >
+                            {{ $__("Waiting for confirmation") }}
+                        </span>
+                        <span v-else>{{ $__("Processing...") }}</span>
+                        <div
+                            v-if="
+                                entry._status === 'checked_out' &&
+                                entry._forced.length
+                            "
+                            class="checkout-forced"
+                        >
+                            <i class="fa fa-exclamation-triangle"></i>
+                            {{ $__("Overridden:") }}
+                            {{ forcedText(entry) }}
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</template>
+
+<script>
+import { checkoutMessages } from "./checkout-messages.js";
+
+function formatDateTime(value) {
+    if (!value) return "";
+    return typeof $date === "function"
+        ? $date(value, { withtime: true })
+        : value;
+}
+
+export default {
+    props: {
+        checkouts: {
+            type: Array,
+            default: () => [],
+        },
+        libraryName: {
+            type: Function,
+            default: id => id,
+        },
+        audioAlerts: {
+            type: Boolean,
+            default: false,
+        },
+    },
+    setup(props) {
+        function biblio(entry) {
+            return entry.checkout?.item?.biblio || null;
+        }
+
+        function rowClass(entry) {
+            switch (entry._status) {
+                case "checked_out":
+                    return "checkout-success";
+                case "error":
+                case "dismissed":
+                    return "checkout-failed";
+                case "blocked":
+                case "pending_confirmation":
+                    return "warn";
+                default:
+                    return "";
+            }
+        }
+
+        // The payloads come from the blockers, or from the warnings when the
+        // overridden blockers were reported along with confirmations
+        function forcedText(entry) {
+            const forced = Object.fromEntries(
+                entry._forced.map(key => [
+                    key,
+                    entry._blockers[key] ?? entry._warnings[key],
+                ])
+            );
+            return checkoutMessages(forced, {
+                libraryName: props.libraryName,
+            })
+                .map(message => message.text)
+                .join(" ");
+        }
+
+        return {
+            biblio,
+            rowClass,
+            forcedText,
+            formatDateTime,
+        };
+    },
+};
+</script>
