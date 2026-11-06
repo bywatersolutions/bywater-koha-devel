@@ -1,0 +1,266 @@
+// End-to-end tests for the Vue checkout page (circ/checkout.pl).
+//
+// The data is created in the database through the plugin tasks and the
+// outcome of each action is checked in the database too, so these tests
+// exercise the page, the REST API and the circulation code together.
+
+// The library the 'koha' user is logged in at
+const LOGGED_IN_LIBRARY = "CPL";
+
+// Objects to remove after each test, and SQL statements to run before
+// they are removed
+let cleanupObjects = [];
+let cleanupQueries = [];
+
+function cleanupLater(objects) {
+    cleanupObjects.push(objects);
+}
+
+function cleanupQueryLater(sql, values) {
+    cleanupQueries.push({ sql, values });
+}
+
+function dbQuery(sql, values = []) {
+    return cy.task("query", { sql, values });
+}
+
+// Rows the checkout leaves behind for the item, which do not belong to any
+// of the objects created by the tasks
+function cleanupItemHistory(item) {
+    cleanupQueryLater("DELETE FROM issues WHERE itemnumber=?", [item.item_id]);
+    cleanupQueryLater("DELETE FROM old_issues WHERE itemnumber=?", [
+        item.item_id,
+    ]);
+    cleanupQueryLater("DELETE FROM statistics WHERE itemnumber=?", [
+        item.item_id,
+    ]);
+    cleanupQueryLater("DELETE FROM action_logs WHERE object=?", [item.item_id]);
+}
+
+// The patron the items are checked out to
+function createPatron() {
+    return cy
+        .task("insertSamplePatron", {
+            library: { library_id: LOGGED_IN_LIBRARY },
+        })
+        .then(objects => {
+            cleanupLater({ patron: objects.patron });
+            cleanupLater({ category: objects.category });
+            return objects.patron;
+        });
+}
+
+function createItem() {
+    return cy.task("insertSampleBiblio", { item_count: 1 }).then(objects => {
+        cleanupLater(objects);
+        const item = objects.items[0];
+        cleanupItemHistory(item);
+        return { ...objects, item };
+    });
+}
+
+// An item checked out to another patron
+function createCheckout() {
+    return cy.task("insertSampleCheckout").then(objects => {
+        cleanupLater(objects);
+        cleanupLater({
+            category: { patron_category_id: objects.patron.category_id },
+        });
+        const item = objects.items[0];
+        cleanupItemHistory(item);
+        return { ...objects, item };
+    });
+}
+
+function visitCheckout(patron) {
+    cy.visit(
+        `/cgi-bin/koha/circ/checkout.pl?borrowernumber=${patron.patron_id}`
+    );
+    // The Vue app is mounted
+    cy.get("#checkout-app #checkout-barcode").should("be.visible");
+}
+
+function checkout(barcode) {
+    cy.get("#checkout-barcode").should("not.be.disabled").clear().type(barcode);
+    cy.get("#checkout-app form.checkout-form button[type='submit']").click();
+    return cy.wait("@checkout");
+}
+
+function checkoutModal() {
+    return cy.get("#checkout-app .modal .modal-content");
+}
+
+function checkedOutTo(item) {
+    return dbQuery("SELECT borrowernumber FROM issues WHERE itemnumber=?", [
+        item.item_id,
+    ]).then(rows => (rows.length ? rows[0].borrowernumber : null));
+}
+
+describe("Circulation - Check out", () => {
+    beforeEach(() => {
+        cleanupObjects = [];
+        cleanupQueries = [];
+        cy.login();
+        cy.title().should("eq", "Koha staff interface");
+        cy.intercept("POST", "/api/v1/checkouts*").as("checkout");
+    });
+
+    afterEach(() => {
+        cy.then(() => {
+            for (const { sql, values } of cleanupQueries) {
+                dbQuery(sql, values);
+            }
+        });
+        cy.then(() => cy.task("deleteSampleObjects", cleanupObjects));
+    });
+
+    it("checks out an item", () => {
+        createPatron().then(patron => {
+            createItem().then(({ item, biblio }) => {
+                visitCheckout(patron);
+
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 201);
+
+                cy.get("#checkouts-session-table tbody tr")
+                    .should("have.length", 1)
+                    .first()
+                    .should("contain", item.external_id)
+                    .and("contain", biblio.title)
+                    .and("contain", "Checked out");
+                checkoutModal().should("not.exist");
+                cy.get("#checkout-app .alert-danger").should("not.exist");
+
+                checkedOutTo(item).should("eq", patron.patron_id);
+
+                // The input is ready for the next barcode
+                cy.get("#checkout-barcode")
+                    .should("have.value", "")
+                    .and("have.focus");
+            });
+        });
+    });
+
+    it("shows an error for an unknown barcode", () => {
+        const barcode = `UNKNOWN-${Date.now()}`;
+
+        createPatron().then(patron => {
+            visitCheckout(patron);
+            checkout(barcode).its("response.statusCode").should("eq", 404);
+
+            cy.get("#checkout-app .alert-danger")
+                .should("be.visible")
+                .and("contain", `No item with barcode: ${barcode}`);
+            cy.get("#checkouts-session-table tbody tr")
+                .first()
+                .should("contain", "Not checked out");
+            checkoutModal().should("not.exist");
+        });
+    });
+
+    it("asks for confirmation and checks out once confirmed", () => {
+        createPatron().then(patron => {
+            createCheckout().then(({ item, patron: other }) => {
+                visitCheckout(patron);
+
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 412);
+
+                checkoutModal()
+                    .should("contain", "Please confirm checkout")
+                    .and("contain", "Item is checked out to another patron")
+                    .and("contain", other.cardnumber);
+                cy.get("#checkout-barcode").should("be.disabled");
+                checkedOutTo(item).should("eq", other.patron_id);
+
+                cy.get("#checkout-app .modal button.approve").click();
+                cy.wait("@checkout").then(({ request, response }) => {
+                    expect(request.url).to.contain("confirmation=");
+                    expect(response.statusCode).to.eq(201);
+                });
+
+                checkoutModal().should("not.exist");
+                cy.get("#checkouts-session-table tbody tr")
+                    .first()
+                    .should("contain", "Checked out");
+                checkedOutTo(item).should("eq", patron.patron_id);
+            });
+        });
+    });
+
+    it("does not check out when the confirmation is declined", () => {
+        createPatron().then(patron => {
+            createCheckout().then(({ item, patron: other }) => {
+                visitCheckout(patron);
+
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 412);
+
+                cy.get("#checkout-app .modal button.deny").click();
+
+                checkoutModal().should("not.exist");
+                cy.get("#checkouts-session-table tbody tr")
+                    .first()
+                    .should("contain", "Not checked out");
+                cy.get("@checkout.all").should("have.length", 1);
+                checkedOutTo(item).should("eq", other.patron_id);
+                cy.get("#checkout-barcode").should("not.be.disabled");
+            });
+        });
+    });
+
+    it("overrides a blocker", () => {
+        createPatron().then(patron => {
+            createItem().then(({ item }) => {
+                dbQuery("UPDATE items SET withdrawn=1 WHERE itemnumber=?", [
+                    item.item_id,
+                ]);
+
+                visitCheckout(patron);
+
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 403);
+
+                checkoutModal()
+                    .should("contain", "Cannot check out")
+                    .and("contain", "Item has been withdrawn.");
+                checkedOutTo(item).should("eq", null);
+
+                // The 'koha' user is a superlibrarian, so it has force_checkout
+                cy.get("#checkout-app .modal button.approve")
+                    .should("contain", "Override blocking and check out")
+                    .click();
+                cy.wait("@checkout").then(({ request, response }) => {
+                    expect(request.headers).to.have.property(
+                        "x-koha-override",
+                        "withdrawn"
+                    );
+                    expect(response.statusCode).to.eq(201);
+                });
+
+                checkoutModal().should("not.exist");
+                cy.get("#checkouts-session-table tbody tr")
+                    .first()
+                    .should("contain", "Checked out")
+                    .and("contain", "Overridden: Item has been withdrawn.");
+                checkedOutTo(item).should("eq", patron.patron_id);
+            });
+        });
+    });
+
+    it("redirects to the legacy page without a patron", () => {
+        cy.request({
+            url: "/cgi-bin/koha/circ/checkout.pl",
+            followRedirect: false,
+        }).then(response => {
+            expect(response.status).to.eq(302);
+            expect(response.redirectedToUrl).to.contain(
+                "/cgi-bin/koha/circ/circulation.pl"
+            );
+        });
+    });
+});
