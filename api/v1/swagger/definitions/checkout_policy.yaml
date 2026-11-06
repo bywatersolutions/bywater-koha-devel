@@ -1,0 +1,16 @@
+---
+type: object
+description: Policy of the checkout module, present when the policy `module` is `checkout`
+properties:
+  force_checkout:
+    type: boolean
+    description: The user can confirm all the confirmations and override the blockers (circulate.force_checkout)
+  unforceable_blockers:
+    type: array
+    items:
+      type: string
+    description: Blockers that cannot be overridden with the `x-koha-override` header of `POST /checkouts`
+required:
+  - force_checkout
+  - unforceable_blockers
+additionalProperties: false

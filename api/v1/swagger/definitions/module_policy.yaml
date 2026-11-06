@@ -10,11 +10,14 @@ properties:
     type: string
     enum:
       - checkin
+      - checkout
     description: Module the policy applies to. The module-specific policy is returned in the attribute named after it.
   global:
     $ref: module_policy_global.yaml
   checkin:
     $ref: checkin_policy.yaml
+  checkout:
+    $ref: checkout_policy.yaml
 required:
   - module
   - global

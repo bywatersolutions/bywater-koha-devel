@@ -44,6 +44,8 @@ definitions:
     $ref: ./definitions/checkouts.yaml
   checkout_availability:
     $ref: ./definitions/checkout_availability.yaml
+  checkout_policy:
+    $ref: ./definitions/checkout_policy.yaml
   checkin:
     $ref: ./definitions/checkin.yaml
   checkin_availability:

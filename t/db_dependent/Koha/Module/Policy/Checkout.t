@@ -1,0 +1,96 @@
+#!/usr/bin/env perl
+
+# This file is part of Koha.
+#
+# Koha is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# Koha is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Koha; if not, see <https://www.gnu.org/licenses>.
+
+use Modern::Perl;
+
+use Test::NoWarnings;
+use Test::More tests => 3;
+
+use t::lib::TestBuilder;
+use t::lib::Mocks;
+
+use Koha::Database;
+
+BEGIN {
+    use_ok('Koha::Module::Policy::Checkout');
+}
+
+my $schema  = Koha::Database->new->schema;
+my $builder = t::lib::TestBuilder->new;
+
+subtest 'to_hashref() tests' => sub {
+
+    plan tests => 8;
+
+    $schema->storage->txn_begin;
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $user    = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 0 } } );
+
+    t::lib::Mocks::mock_preference( 'AllowHoldCheckoutOverride', 1 );
+
+    my $policy         = Koha::Module::Policy::Checkout->new( { user => $user, library => $library->branchcode } );
+    my $policy_hashref = $policy->to_hashref;
+
+    is( $policy_hashref->{module}, 'checkout', 'The envelope is for the checkout module' );
+    is_deeply(
+        [ sort keys %{$policy_hashref} ], [qw( checkout global module )],
+        'The envelope carries the global and checkout namespaces'
+    );
+
+    my $hashref = $policy_hashref->{checkout};
+
+    is( ref( $hashref->{force_checkout} ), 'JSON::PP::Boolean', 'force_checkout is a JSON boolean' );
+    is( $hashref->{force_checkout},        0,                   'force_checkout is 0 without the permission' );
+    is_deeply(
+        $hashref->{unforceable_blockers},
+        [qw( no_open_days statistical_patron unknown_barcode )],
+        'Holds can be overridden with AllowHoldCheckoutOverride'
+    );
+
+    t::lib::Mocks::mock_preference( 'AllowHoldCheckoutOverride', 0 );
+
+    $hashref = Koha::Module::Policy::Checkout->new( { user => $user, library => $library->branchcode } )
+        ->to_hashref->{checkout};
+    is_deeply(
+        $hashref->{unforceable_blockers},
+        [qw( no_open_days processing reserve_waiting reserved statistical_patron transferred unknown_barcode )],
+        'Holds cannot be overridden without AllowHoldCheckoutOverride'
+    );
+
+    $builder->build(
+        {
+            source => 'UserPermission',
+            value  => {
+                borrowernumber => $user->borrowernumber,
+                module_bit     => 1,
+                code           => 'force_checkout',
+            },
+        }
+    );
+
+    $hashref = Koha::Module::Policy::Checkout->new( { user => $user, library => $library->branchcode } )
+        ->to_hashref->{checkout};
+    is( $hashref->{force_checkout}, 1, 'force_checkout is 1 with the permission' );
+
+    my $superlibrarian = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 1 } } );
+    $hashref = Koha::Module::Policy::Checkout->new( { user => $superlibrarian, library => $library->branchcode } )
+        ->to_hashref->{checkout};
+    is( $hashref->{force_checkout}, 1, 'force_checkout is 1 for a superlibrarian' );
+
+    $schema->storage->txn_rollback;
+};
