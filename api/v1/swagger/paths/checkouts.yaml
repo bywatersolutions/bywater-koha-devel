@@ -157,7 +157,7 @@
         description: |
           Bad request. Possible `error_code` attribute values:
 
-          * `MISSING_OR_WRONG_PARAMETERS`: neither `item_id` nor `external_id` was passed
+          * `item_id_or_external_id_required`: neither `item_id` nor `external_id` was passed
           * `invalid_parameter_value`: `library_id` is not a valid library
         schema:
           $ref: "../swagger.yaml#/definitions/error"
@@ -184,7 +184,8 @@
         description: |
           Conflict in creating checkout. Possible `error_code` attribute values:
 
-          * `ITEM_ID_NOT_MATCHING_EXTERNAL_ID`
+          * `item_id_not_matching_external_id`: `item_id` and `external_id`
+            belong to different items
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "412":

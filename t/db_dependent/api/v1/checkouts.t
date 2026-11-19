@@ -452,7 +452,7 @@ subtest 'get_availability() tests' => sub {
 
 subtest 'add() tests' => sub {
 
-    plan tests => 73;
+    plan tests => 76;
 
     $schema->storage->txn_begin;
 
@@ -501,13 +501,13 @@ subtest 'add() tests' => sub {
     # Bad requests
     $t->post_ok( $url => json => { patron_id => $patron_id } )
         ->status_is(400)
-        ->json_is( '/error_code' => 'MISSING_OR_WRONG_PARAMETERS' );
+        ->json_is( '/error_code' => 'item_id_or_external_id_required' );
 
     my $other_item = $builder->build_sample_item;
     $t->post_ok(
         $url => json => { item_id => $item->id, external_id => $other_item->barcode, patron_id => $patron_id } )
         ->status_is(409)
-        ->json_is( '/error_code' => 'ITEM_ID_NOT_MATCHING_EXTERNAL_ID' );
+        ->json_is( '/error_code' => 'item_id_not_matching_external_id' );
 
     # Not found
     my $deleted_item    = $builder->build_sample_item;
@@ -631,6 +631,16 @@ subtest 'add() tests' => sub {
         ->json_is( '/blockers' => { no_open_days => 1 } );
     is( $item->checkout, undef, 'Item not checked out' );
     %impossible = ();
+
+    # AddIssue failing without an exception
+    {
+        my $checkouts_mock = Test::MockModule->new('Koha::REST::V1::Checkouts');
+        $checkouts_mock->mock( 'AddIssue', sub { return; } );
+        $item = $builder->build_sample_item;
+        $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron_id } )
+            ->status_is(500)
+            ->json_is( '/error_code' => 'internal_server_error' );
+    }
 
     $schema->storage->txn_rollback;
 };

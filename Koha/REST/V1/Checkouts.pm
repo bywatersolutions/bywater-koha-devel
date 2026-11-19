@@ -223,7 +223,7 @@ sub add {
                 status  => 400,
                 openapi => {
                     error      => 'Missing or wrong parameters',
-                    error_code => 'MISSING_OR_WRONG_PARAMETERS',
+                    error_code => 'item_id_or_external_id_required',
                 }
             );
         }
@@ -250,7 +250,7 @@ sub add {
                 status  => 409,
                 openapi => {
                     error      => 'Item id and external id belong to different items',
-                    error_code => 'ITEM_ID_NOT_MATCHING_EXTERNAL_ID',
+                    error_code => 'item_id_not_matching_external_id',
                 }
             );
         }
@@ -318,7 +318,7 @@ sub add {
         unless ($checkout) {
             return $c->render(
                 status  => 500,
-                openapi => { error => 'Unknown error during checkout' }
+                openapi => { error => 'Unknown error during checkout', error_code => 'internal_server_error' }
             );
         }
 
