@@ -233,16 +233,16 @@ subtest 'key mapping tests' => sub {
     is_deeply( $c->{patron_cant}, { circulation_rule => { rule_name => 'maxissueqty' } }, 'patron_cant' );
     is_deeply(
         $c->{issued_to_another},
-        { patron_id => 42, firstname => 'Jane', surname => 'Doe', cardnumber => 'CARD42' },
-        'issued_to_another folds the borrower'
+        { patron_id => 42 },
+        'issued_to_another folds the borrower, by id only'
     );
     is_deeply(
         $c->{reserve_waiting},
         {
-            hold_id           => 99, patron_id => 43, firstname => 'John', surname => 'Smith', cardnumber => 'CARD43',
+            hold_id           => 99, patron_id => 43,
             pickup_library_id => 'PICKUP', hold_date => undef, waiting_date => '2026-01-02'
         },
-        'reserve_waiting folds the hold'
+        'reserve_waiting folds the hold, the patron by id only'
     );
     is( $c->{renew_issue},            1,           'renew_issue' );
     is( $c->{current_checkout},       1,           'current_checkout' );
@@ -418,11 +418,8 @@ subtest 'checkouts tests' => sub {
     my $result = $item->checkout_availability( { patron => $patron, user => $user } );
     is_deeply(
         $result->confirmations->{issued_to_another},
-        {
-            patron_id => $other_patron->id,      firstname  => $other_patron->firstname,
-            surname   => $other_patron->surname, cardnumber => $other_patron->cardnumber
-        },
-        'issued_to_another carries the current borrower'
+        { patron_id => $other_patron->id },
+        'issued_to_another carries the current borrower id, not their name'
     );
 
     t::lib::Mocks::mock_preference( 'AutoReturnCheckedOutItems', 1 );
@@ -471,11 +468,10 @@ subtest 'holds and AllowHoldCheckoutOverride tests' => sub {
     is_deeply(
         $result->confirmations->{reserved},
         {
-            hold_id           => 123, patron_id => $hold_patron->id, firstname => $hold_patron->firstname,
-            surname           => $hold_patron->surname, cardnumber => $hold_patron->cardnumber,
-            pickup_library_id => 'PICKUP',              hold_date  => '2026-01-01', waiting_date => undef
+            hold_id           => 123, patron_id => $hold_patron->id,
+            pickup_library_id => 'PICKUP', hold_date => '2026-01-01', waiting_date => undef
         },
-        'reserved confirmation carries the hold'
+        'reserved confirmation carries the hold, the patron by id only'
     );
     ok( $result->available, 'no blockers' );
 

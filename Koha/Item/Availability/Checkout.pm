@@ -178,6 +178,11 @@ Blockers and confirmations. The I<Legacy> column is the CanBookBeIssued key.
 Unless stated otherwise, confirmations require I<circulate.force_checkout>
 in the staff interface (see L</RULES>).
 
+Payloads refer to other patrons by I<patron_id> only. Their names and
+cardnumbers, which CanBookBeIssued returns, are not passed on: callers fetch
+or embed the patrons, so the patron information the user is not allowed to
+see is redacted.
+
 =head2 Patron
 
 =over
@@ -272,7 +277,7 @@ to an ILL partner. Payload: C<< { iso18626_request_id } >>.
 =over
 
 =item C<issued_to_another> (I<ISSUED_TO_ANOTHER>): confirmation. Payload:
-C<< { patron_id, firstname, surname, cardnumber } >> of the current borrower.
+C<< { patron_id } >> of the current borrower.
 
 =item C<return_impossible> (I<RETURN_IMPOSSIBLE>): blocker, the item is
 checked out to another patron and cannot be returned here. Payload:
@@ -304,8 +309,7 @@ to this patron and will be renewed. Payload: C<1>.
 =item C<reserved> (I<RESERVED>), C<reserve_waiting> (I<RESERVE_WAITING>),
 C<transferred> (I<TRANSFERRED>), C<processing> (I<PROCESSING>):
 confirmation, the item is on hold for another patron. Payload:
-C<< { hold_id, patron_id, firstname, surname, cardnumber,
-pickup_library_id, hold_date, waiting_date } >>.
+C<< { hold_id, patron_id, pickup_library_id, hold_date, waiting_date } >>.
 
 =item C<recalled> (I<RECALLED>): confirmation. Payload: C<< { recall_id } >>.
 
@@ -742,10 +746,7 @@ sub _payload {
 
     if ( $legacy_key eq 'ISSUED_TO_ANOTHER' ) {
         return {
-            patron_id  => $data->{issued_borrowernumber},
-            firstname  => $data->{issued_firstname},
-            surname    => $data->{issued_surname},
-            cardnumber => $data->{issued_cardnumber},
+            patron_id => $data->{issued_borrowernumber},
         };
     }
 
@@ -753,9 +754,6 @@ sub _payload {
         return {
             hold_id           => $data->{reserve_id},
             patron_id         => $data->{resborrowernumber},
-            firstname         => $data->{resfirstname},
-            surname           => $data->{ressurname},
-            cardnumber        => $data->{rescardnumber},
             pickup_library_id => $data->{resbranchcode},
             hold_date         => $data->{resreservedate},
             waiting_date      => $data->{reswaitingdate},
