@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 117;
+use Test::More tests => 118;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -32,6 +32,7 @@ use C4::Circulation qw( AddIssue AddReturn CanBookBeIssued );
 use Koha::ActionLogs;
 use Koha::CirculationRules;
 use Koha::Database;
+use Koha::Library::Groups;
 use Koha::DateUtils qw( dt_from_string output_pref );
 
 use JSON qw( encode_json from_json );
@@ -280,7 +281,7 @@ $schema->storage->txn_rollback;
 
 subtest 'get_availability() tests' => sub {
 
-    plan tests => 59;
+    plan tests => 61;
 
     $schema->storage->txn_begin;
 
@@ -290,6 +291,9 @@ subtest 'get_availability() tests' => sub {
     # flags => 2: all circulate permissions, force_checkout included
     my $librarian =
         $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+
+    # These tests are not about patron visibility
+    see_all_patrons($librarian);
     $librarian->set_password( { password => $password, skip_validation => 1 } );
     my $userid = $librarian->userid;
 
@@ -422,6 +426,13 @@ subtest 'get_availability() tests' => sub {
         ->json_is( '/error_code' => 'invalid_parameter_value' );
 
     t::lib::Mocks::mock_preference( 'IndependentBranches', 1 );
+
+    # With IndependentBranches, patrons from other libraries are not found
+    my $patron_library_id = $patron->branchcode;
+    $patron->set( { branchcode => $other->id } )->store;
+    $t->get_ok($url)->status_is( 404, 'IndependentBranches: patrons from other libraries are not found' );
+    $patron->set( { branchcode => $library->id } )->store;
+
     $t->get_ok( $url . '&library_id=' . $other->id )->status_is(403)->json_is( '/error_code' => 'library_not_allowed' );
     $t->get_ok( $url . '&library_id=' . $library->id )->status_is(200);
 
@@ -434,6 +445,7 @@ subtest 'get_availability() tests' => sub {
             . '&library_id='
             . $other->id )->status_is( 200, 'Superlibrarians can use any library' );
     t::lib::Mocks::mock_preference( 'IndependentBranches', 0 );
+    $patron->set( { branchcode => $patron_library_id } )->store;
 
     $schema->storage->txn_rollback;
 };
@@ -450,6 +462,9 @@ subtest 'add() tests' => sub {
     # flags => 2: all circulate permissions, force_checkout included
     my $librarian =
         $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+
+    # These tests are not about patron visibility
+    see_all_patrons($librarian);
     $librarian->set_password( { password => $password, skip_validation => 1 } );
     my $userid = $librarian->userid;
 
@@ -616,6 +631,55 @@ subtest 'add() tests' => sub {
         ->json_is( '/blockers' => { no_open_days => 1 } );
     is( $item->checkout, undef, 'Item not checked out' );
     %impossible = ();
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'staff routes patron visibility tests' => sub {
+
+    plan tests => 11;
+
+    $schema->storage->txn_begin;
+
+    my $library         = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $foreign_library = $builder->build_object( { class => 'Koha::Libraries' } );
+
+    # Hide patron information outside the group
+    my $group = Koha::Library::Group->new( { title => 'Hide patrons', ft_hide_patron_info => 1 } )->store;
+    Koha::Library::Group->new( { parent_id => $group->id, branchcode => $library->id } )->store;
+
+    # flags => 2: all circulate permissions, no view_borrower_infos_from_any_libraries
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $userid = $librarian->userid;
+
+    my $patron         = build_patron();
+    my $foreign_patron = build_patron();
+    $patron->set( { branchcode => $library->id } )->store;
+    $foreign_patron->set( { branchcode => $foreign_library->id } )->store;
+
+    my $item = $builder->build_sample_item( { library => $library->id } );
+
+    $t->get_ok( "//$userid:$password@/api/v1/checkouts/availability?patron_id="
+            . $foreign_patron->id
+            . "&item_id="
+            . $item->id )
+        ->status_is( 404, 'Availability: patrons the user cannot see are not found' )
+        ->json_is( '/error_code' => 'not_found' );
+
+    $t->post_ok(
+        "//$userid:$password@/api/v1/checkouts" => json => { patron_id => $foreign_patron->id, item_id => $item->id } )
+        ->status_is( 404, 'Checkout: patrons the user cannot see are not found' )
+        ->json_is( '/error_code' => 'not_found' );
+    ok( !$item->get_from_storage->onloan, 'The item was not checked out' );
+
+    $t->get_ok(
+        "//$userid:$password@/api/v1/checkouts/availability?patron_id=" . $patron->id . "&item_id=" . $item->id )
+        ->status_is( 200, 'Availability: patrons the user can see are found' );
+
+    $t->post_ok( "//$userid:$password@/api/v1/checkouts" => json => { patron_id => $patron->id, item_id => $item->id } )
+        ->status_is( 201, 'Checkout: patrons the user can see are found' );
 
     $schema->storage->txn_rollback;
 };
@@ -1182,5 +1246,26 @@ sub build_circulator {
         }
     );
     $circulator->set_password( { password => $password, skip_validation => 1 } );
+
+    # These tests are not about patron visibility
+    see_all_patrons($circulator);
+
     return $circulator;
+}
+
+sub see_all_patrons {
+    my ($user) = @_;
+
+    $builder->build(
+        {
+            source => 'UserPermission',
+            value  => {
+                borrowernumber => $user->id,
+                module_bit     => 4,
+                code           => 'view_borrower_infos_from_any_libraries',
+            },
+        }
+    );
+
+    return $user;
 }

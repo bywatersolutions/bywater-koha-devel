@@ -177,7 +177,7 @@
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "404":
-        description: Item or patron not found
+        description: Item or patron not found (patrons the user is not allowed to see are not found)
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "409":
@@ -659,7 +659,7 @@
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "404":
-        description: Item or patron not found
+        description: Item or patron not found (patrons the user is not allowed to see are not found)
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "500":

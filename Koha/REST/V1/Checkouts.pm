@@ -172,7 +172,9 @@ sub get_availability {
     my $c = shift->openapi->valid_input or return;
 
     return try {
-        my $patron = Koha::Patrons->find( $c->param('patron_id') );
+
+        # Patrons the user is not allowed to see are not found
+        my $patron = Koha::Patrons->search_limited->find( $c->param('patron_id') );
         return $c->render_resource_not_found("Patron")
             unless $patron;
 
@@ -253,7 +255,8 @@ sub add {
             );
         }
 
-        my $patron = Koha::Patrons->find($patron_id);
+        # Patrons the user is not allowed to see are not found
+        my $patron = Koha::Patrons->search_limited->find($patron_id);
         return $c->render_resource_not_found("Patron")
             unless $patron;
 
