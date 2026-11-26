@@ -30,6 +30,45 @@ export const useCheckoutStore = defineStore("checkout", () => {
         return libraries.value[library_id] || library_id || "";
     }
 
+    // Other patrons referred to by the blockers and confirmations (the
+    // patron an item is checked out to, the patron a hold is for). Payloads
+    // carry their patron_id only: they are fetched from the API, which
+    // redacts what the user is not allowed to see. null when not found.
+    const patrons = ref({});
+
+    function patron(patron_id) {
+        if (patron_id === undefined || patron_id === null) return null;
+        return patrons.value[String(patron_id)] ?? null;
+    }
+
+    async function _loadPatrons(...groups) {
+        const ids = new Set();
+        for (const group of groups) {
+            for (const payload of Object.values(group || {})) {
+                if (
+                    payload?.patron_id !== undefined &&
+                    payload.patron_id !== null
+                ) {
+                    ids.add(String(payload.patron_id));
+                }
+            }
+        }
+        await Promise.all(
+            [...ids]
+                .filter(id => !(id in patrons.value))
+                .map(id =>
+                    APIClient.patron.patrons
+                        .get(id, { "x-koha-embed": "library" })
+                        .then(p => {
+                            patrons.value[id] = p;
+                        })
+                        .catch(() => {
+                            patrons.value[id] = null;
+                        })
+                )
+        );
+    }
+
     /**
      * The checkout waiting for the user: confirmations to confirm or
      * blockers to override. Checkouts are attempted one at a time.
@@ -108,82 +147,87 @@ export const useCheckoutStore = defineStore("checkout", () => {
         if (libraryId) body.library_id = libraryId;
 
         try {
-            const response = await APIClient.checkout.checkouts.create(body, {
+            const data = await APIClient.checkout.checkouts.create(body, {
                 confirmation,
                 overrides: entry._overrides,
             });
-            const data = await response.json();
 
-            if (response.status === 201) {
-                // The checkout does not list the overridden blockers: they
-                // are the ones sent, as the request would fail otherwise
-                Object.assign(entry, {
-                    checkout: data,
-                    _status: "checked_out",
-                    _forced: [
-                        ...new Set([...entry._forced, ...entry._overrides]),
-                    ],
-                    _confirmation_token: null,
-                });
-                return { status: "checked_out", data };
-            }
-
-            if (response.status === 412) {
-                Object.assign(entry, {
-                    _status: "pending_confirmation",
-                    _confirms: data.confirms || {},
-                    _warnings: data.warnings || {},
-                    _forced: data.forced || [],
-                    _confirmation_token: data.confirmation_token,
-                });
-                return { status: "pending_confirmation", data };
-            }
-
-            if (
-                response.status === 403 &&
-                data.error_code === "checkout_blocked"
-            ) {
-                Object.assign(entry, {
-                    _status: "blocked",
-                    _blockers: data.blockers || {},
-                    _confirmation_token: null,
-                });
-                return { status: "blocked", data };
-            }
-
-            if (response.status === 403 && data.policy) {
-                // Refused because of the policy: refresh it so the UI stops
-                // offering what is no longer allowed
-                applyPolicy(data.policy);
-            }
-
-            const message =
-                response.status === 404
-                    ? $__("No item with barcode: %s").replace(
-                          "%s",
-                          entry._barcode
-                      )
-                    : _errorMessages[data.error_code] ||
-                      data.error ||
-                      $__("An error occurred");
-            Object.assign(entry, { _status: "error", _error: message });
-            lastError.value = message;
-            return { status: "error", data };
+            // The checkout does not list the overridden blockers: they are
+            // the ones sent, as the request would fail otherwise
+            Object.assign(entry, {
+                checkout: data,
+                _status: "checked_out",
+                _forced: [...new Set([...entry._forced, ...entry._overrides])],
+                _confirmation_token: null,
+            });
+            return { status: "checked_out", data };
         } catch (error) {
+            return _checkoutError(entry, error);
+        } finally {
+            processing.value = false;
+        }
+    }
+
+    /**
+     * Handle a checkout refused by the API (the HTTP client throws for
+     * non-2xx responses, with the status and the response body):
+     * confirmations and blockers are shown in the modal, other errors are
+     * reported on the entry.
+     */
+    async function _checkoutError(entry, error) {
+        if (error?.status === undefined) {
             const message = $__("Network error. Please try again.");
             Object.assign(entry, { _status: "error", _error: message });
             lastError.value = message;
             return { status: "error", data: null };
-        } finally {
-            processing.value = false;
         }
+
+        const data = error.body || {};
+
+        if (error.status === 412) {
+            await _loadPatrons(data.confirms, data.warnings);
+            Object.assign(entry, {
+                _status: "pending_confirmation",
+                _confirms: data.confirms || {},
+                _warnings: data.warnings || {},
+                _forced: data.forced || [],
+                _confirmation_token: data.confirmation_token,
+            });
+            return { status: "pending_confirmation", data };
+        }
+
+        if (error.status === 403 && data.error_code === "checkout_blocked") {
+            await _loadPatrons(data.blockers);
+            Object.assign(entry, {
+                _status: "blocked",
+                _blockers: data.blockers || {},
+                _confirmation_token: null,
+            });
+            return { status: "blocked", data };
+        }
+
+        if (error.status === 403 && data.policy) {
+            // Refused because of the policy: refresh it so the UI stops
+            // offering what is no longer allowed
+            applyPolicy(data.policy);
+        }
+
+        const message =
+            error.status === 404
+                ? $__("No item with barcode: %s").replace("%s", entry._barcode)
+                : _errorMessages[data.error_code] ||
+                  data.error ||
+                  $__("An error occurred");
+        Object.assign(entry, { _status: "error", _error: message });
+        lastError.value = message;
+        return { status: "error", data };
     }
 
     const _errorMessages = {
         library_not_allowed: $__(
             "Checkouts are restricted to the logged in library."
         ),
-        ITEM_ID_NOT_MATCHING_EXTERNAL_ID: $__(
+        item_id_not_matching_external_id: $__(
             "The item id and the barcode belong to different items."
         ),
     };
@@ -204,6 +248,7 @@ export const useCheckoutStore = defineStore("checkout", () => {
         lastError,
         pendingEntry,
         libraryName,
+        patron,
         canOverride,
         checkout,
         confirm,

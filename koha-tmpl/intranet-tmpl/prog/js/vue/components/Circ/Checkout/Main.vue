@@ -21,6 +21,7 @@
             :can-override="store.canOverride(pendingEntry)"
             :processing="processing"
             :library-name="store.libraryName"
+            :patron="store.patron"
             @confirm="onConfirm"
             @override="onOverride"
             @dismiss="onDismiss"

@@ -16,31 +16,31 @@ function formatPrice(value) {
         : amount.toFixed(2);
 }
 
-function patronName(payload) {
-    return [payload.firstname, payload.surname].filter(Boolean).join(" ");
-}
-
 /**
  * Returns the message for a blocker, confirmation or warning.
  *
+ * Payloads refer to other patrons by patron_id only; the patron itself
+ * comes from the context (fetched from the API, so redacted when the user
+ * is not allowed to see it).
+ *
  * @param {string} key - The snake_case key
  * @param {*} payload - The key payload
- * @param {Object} context - { libraryName: id => name }
- * @returns {Object} { text, patron } where patron is { patron_id, name,
- *   cardnumber } when the message refers to another patron
+ * @param {Object} context - { libraryName: id => name, patron: id => patron|null }
+ * @returns {Object} { text, patron } where patron is { patron_id, patron }
+ *   when the message refers to another patron
  */
-export function checkoutMessage(key, payload, { libraryName = id => id } = {}) {
+export function checkoutMessage(
+    key,
+    payload,
+    { libraryName = id => id, patron = () => null } = {}
+) {
     const p = payload ?? {};
     const sub = (text, ...values) =>
         values.reduce((acc, value) => acc.replace("%s", value), text);
 
     const holdPatron =
         p.patron_id !== undefined
-            ? {
-                  patron_id: p.patron_id,
-                  name: patronName(p),
-                  cardnumber: p.cardnumber,
-              }
+            ? { patron_id: p.patron_id, patron: patron(p.patron_id) }
             : null;
 
     switch (key) {

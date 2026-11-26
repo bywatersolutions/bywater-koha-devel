@@ -1,3 +1,7 @@
+// The checkout page presents errors itself (in context, translated): the
+// thrown error carries the status, the error_code and the response body
+const config = { suppressDefaultErrorDialog: true };
+
 export class CheckoutAPIClient {
     constructor(HttpClient) {
         this.httpClient = new HttpClient({
@@ -15,7 +19,7 @@ export class CheckoutAPIClient {
                     },
                 }),
             // The caller handles the 403 (blockers) and 412 (confirmations)
-            // responses, so the response is returned as is
+            // responses, from the thrown error's status and body
             create: (body, { confirmation, overrides } = {}) =>
                 this.httpClient.post({
                     endpoint:
@@ -30,9 +34,8 @@ export class CheckoutAPIClient {
                             ? { "x-koha-override": overrides.join(",") }
                             : {}),
                     },
-                    return_response: true,
-                    return_error_response: true,
                     mark_submitting: false,
+                    config,
                 }),
         };
     }

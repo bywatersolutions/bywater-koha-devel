@@ -33,15 +33,11 @@
                             :class="message.key"
                         >
                             {{ message.text }}
-                            <template v-if="message.patron">
-                                <a
-                                    :href="`/cgi-bin/koha/members/moremember.pl?borrowernumber=${message.patron.patron_id}`"
-                                    >{{ message.patron.name }}</a
-                                >
-                                <span v-if="message.patron.cardnumber">
-                                    ({{ message.patron.cardnumber }})</span
-                                >
-                            </template>
+                            <!-- Escaped by patronHtml -->
+                            <span
+                                v-if="message.patron"
+                                v-html="patronHtml(message.patron)"
+                            ></span>
                         </li>
                     </ul>
 
@@ -124,6 +120,7 @@
 
 <script>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { $__ } from "@koha-vue/i18n";
 import { checkoutMessages } from "./checkout-messages.js";
 
 export default {
@@ -144,6 +141,10 @@ export default {
             type: Function,
             default: id => id,
         },
+        patron: {
+            type: Function,
+            default: () => null,
+        },
     },
     emits: ["confirm", "override", "dismiss"],
     setup(props, { emit }) {
@@ -152,20 +153,40 @@ export default {
 
         const isBlocked = computed(() => props.entry?._status === "blocked");
 
+        const context = computed(() => ({
+            libraryName: props.libraryName,
+            patron: props.patron,
+        }));
+
         const messages = computed(() =>
             checkoutMessages(
                 isBlocked.value ? props.entry._blockers : props.entry._confirms,
-                { libraryName: props.libraryName }
+                context.value
             )
         );
 
         const warnings = computed(() =>
             isBlocked.value
                 ? []
-                : checkoutMessages(props.entry._warnings, {
-                      libraryName: props.libraryName,
-                  })
+                : checkoutMessages(props.entry._warnings, context.value)
         );
+
+        // The other patron, as HTML. $patron_to_html escapes its output and
+        // shows 'A patron from <library>' when the patron is redacted. If the
+        // patron could not be fetched, only its id is known.
+        function patronHtml({ patron, patron_id }) {
+            if (patron) {
+                return $patron_to_html(patron, {
+                    url: true,
+                    display_cardnumber: true,
+                });
+            }
+            const id = encodeURIComponent(patron_id);
+            const text = $__("Patron #%s")
+                .replace("%s", String(patron_id))
+                .replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+            return `<a href="/cgi-bin/koha/members/moremember.pl?borrowernumber=${id}">${text}</a>`;
+        }
 
         // Y and N answer the confirmation, as on the legacy page
         function onKeydown(event) {
@@ -205,6 +226,7 @@ export default {
             isBlocked,
             messages,
             warnings,
+            patronHtml,
         };
     },
 };
