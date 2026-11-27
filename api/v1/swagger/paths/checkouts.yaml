@@ -91,13 +91,59 @@
       `confirmation` query parameter to confirm them. The token is bound to
       the item, the patron, the user and the confirmations, and expires
       after 5 minutes.
+
+      When the item has a hold or a recall of another patron, the request
+      that checks the item out says what to do with it, with the
+      `hold_action` and `recall_action` query parameters (`cancel` or
+      `revert`). Cancelling is optional for a pending hold or recall (it is
+      kept otherwise); a waiting, in transit or in processing one must be
+      cancelled or reverted. The choice is applied atomically with the
+      checkout.
     parameters:
       - name: body
         in: body
         description: A JSON object containing information about the new checkout
         required: true
         schema:
-          $ref: "../swagger.yaml#/definitions/checkout"
+          type: object
+          properties:
+            patron_id:
+              type: integer
+              description: Internal identifier of the patron the item is checked out to
+            item_id:
+              type: integer
+              description: Internal identifier of the item to check out (`item_id` or `external_id` is required)
+            external_id:
+              type: string
+              description: Barcode of the item to check out (`item_id` or `external_id` is required)
+            library_id:
+              type: string
+              description: Library the checkout is made at (defaults to the logged in library)
+          required:
+            - patron_id
+          additionalProperties: false
+      - name: hold_action
+        in: query
+        description: |
+          What to do with the hold of another patron on the item (`reserved`,
+          `reserve_waiting`, `transferred` or `processing`): `cancel` it, or
+          `revert` its waiting, in transit or in processing status, putting it
+          back in the queue
+        required: false
+        type: string
+        enum:
+          - cancel
+          - revert
+      - name: recall_action
+        in: query
+        description: |
+          What to do with the recall of another patron on the item
+          (`recalled`): `cancel` it, or `revert` its waiting status
+        required: false
+        type: string
+        enum:
+          - cancel
+          - revert
       - name: confirmation
         in: query
         description: A JWT confirmation token
@@ -159,6 +205,16 @@
 
           * `item_id_or_external_id_required`: neither `item_id` nor `external_id` was passed
           * `invalid_parameter_value`: `library_id` is not a valid library
+          * `hold_handling_required`: the item has a waiting, in transit or in
+            processing hold of another patron, pass `hold_action`
+          * `recall_handling_required`: the item has a waiting recall of another
+            patron, pass `recall_action`
+          * `hold_handling_not_applicable`, `recall_handling_not_applicable`:
+            `hold_action` (`recall_action`) was passed, but the item has no
+            hold (recall) of another patron
+          * `revert_hold_requires_waiting_hold`,
+            `revert_recall_requires_waiting_recall`: `revert` was requested for
+            a hold (recall) that is not waiting, in transit or in processing
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "401":

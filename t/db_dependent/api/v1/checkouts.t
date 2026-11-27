@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 118;
+use Test::More tests => 119;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -28,11 +28,14 @@ use DateTime;
 
 use C4::Context;
 use C4::Circulation qw( AddIssue AddReturn CanBookBeIssued );
+use C4::Reserves    qw( AddReserve ModReserveAffect );
 
 use Koha::ActionLogs;
 use Koha::CirculationRules;
 use Koha::Database;
+use Koha::Holds;
 use Koha::Library::Groups;
+use Koha::Recall;
 use Koha::DateUtils qw( dt_from_string output_pref );
 
 use JSON qw( encode_json from_json );
@@ -641,6 +644,204 @@ subtest 'add() tests' => sub {
             ->status_is(500)
             ->json_is( '/error_code' => 'internal_server_error' );
     }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() hold and recall handling tests' => sub {
+
+    plan tests => 28;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'AllowHoldCheckoutOverride', 1 );
+    t::lib::Mocks::mock_preference( 'UseRecalls',                'opac' );
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => {
+                maxissueqty      => 10,
+                issuelength      => 7,
+                reservesallowed  => 10,
+                holds_per_record => 10,
+                recalls_allowed  => 10,
+            },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries', value => { pickup_location => 1 } } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $patron = build_patron();
+    my $other  = build_patron();
+
+    my $new_item = sub { return $builder->build_sample_item( { library => $library->id } ) };
+
+    # A title level hold of the other patron, optionally waiting for the item
+    my $hold_on = sub {
+        my ( $item, $waiting ) = @_;
+        my $hold_id = AddReserve(
+            { branchcode => $library->id, borrowernumber => $other->id, biblionumber => $item->biblionumber } );
+        ModReserveAffect( $item->itemnumber, $other->id, undef, $hold_id ) if $waiting;
+        return Koha::Holds->find($hold_id);
+    };
+
+    # An item level recall of the other patron, optionally waiting
+    my $recall_on = sub {
+        my ( $item, $waiting ) = @_;
+        my $recall = Koha::Recall->new(
+            {
+                patron_id         => $other->id,
+                biblio_id         => $item->biblionumber,
+                item_id           => $item->id,
+                item_level        => 1,
+                pickup_library_id => $library->id,
+            }
+        )->store;
+        $recall->set_waiting if $waiting;
+        return $recall->get_from_storage;
+    };
+
+    # Checks the item out, confirming if needed. The choices are passed as
+    # query parameters. Returns the last response as [ status, error_code ]
+    my $checkout = sub {
+        my ( $item, $choices ) = @_;
+        my $body  = { item_id => $item->id, patron_id => $patron->id };
+        my @query = map { "$_=" . $choices->{$_} } sort keys %{ $choices // {} };
+        my $res   = $t->ua->post( join( '?', $url, join( '&', @query ) || () ) => json => $body )->result;
+        if ( $res->code == 412 ) {
+            my $token = $res->json->{confirmation_token};
+            $res = $t->ua->post( "$url?" . join( '&', @query, "confirmation=$token" ) => json => $body )->result;
+        }
+        return [ $res->code, $res->json->{error_code} ];
+    };
+
+    my $checked_out = sub { my ($item) = @_; return $item->get_from_storage->checkout ? 1 : 0 };
+
+    # Pending hold of another patron
+    my $item = $new_item->();
+    my $hold = $hold_on->($item);
+    is_deeply( $checkout->($item), [ 201, undef ], 'Pending hold, no choice: checked out' );
+    ok( $hold->get_from_storage && !$hold->get_from_storage->found, 'The pending hold is kept' );
+
+    $item = $new_item->();
+    $hold = $hold_on->($item);
+    is_deeply(
+        $checkout->( $item, { hold_action => 'cancel' } ), [ 201, undef ],
+        'Pending hold, cancel: checked out'
+    );
+    is( Koha::Holds->find( $hold->id ), undef, 'The pending hold is cancelled' );
+
+    $item = $new_item->();
+    $hold_on->($item);
+    is_deeply(
+        $checkout->( $item, { hold_action => 'revert' } ), [ 400, 'revert_hold_requires_waiting_hold' ],
+        'Pending hold, revert: rejected'
+    );
+    is( $checked_out->($item), 0, 'Not checked out' );
+
+    # Waiting hold of another patron
+    $item = $new_item->();
+    $hold_on->( $item, 'waiting' );
+    is_deeply( $checkout->($item), [ 400, 'hold_handling_required' ], 'Waiting hold, no choice: rejected' );
+    is( $checked_out->($item), 0, 'Not checked out' );
+
+    is_deeply(
+        $checkout->( $item, { hold_action => 'keep' } ), [ 400, undef ],
+        'Waiting hold, invalid hold_action: rejected by the spec'
+    );
+
+    # Holds in transit or in processing are handled as waiting holds
+    $item = $new_item->();
+    $hold = $hold_on->($item);
+    $hold->set( { itemnumber => $item->id } )->store->set_transfer;
+    is_deeply( $checkout->($item), [ 400, 'hold_handling_required' ], 'Hold in transit, no choice: rejected' );
+
+    $item = $new_item->();
+    $hold = $hold_on->($item);
+    $hold->set( { itemnumber => $item->id } )->store->set_processing;
+    is_deeply(
+        $checkout->( $item, { hold_action => 'revert' } ), [ 201, undef ],
+        'Hold in processing, revert: checked out'
+    );
+    ok( $hold->get_from_storage && !$hold->get_from_storage->found, 'The hold in processing is back in the queue' );
+
+    $item = $new_item->();
+    $hold = $hold_on->( $item, 'waiting' );
+    is_deeply(
+        $checkout->( $item, { hold_action => 'revert' } ), [ 201, undef ],
+        'Waiting hold, revert: checked out'
+    );
+    ok( $hold->get_from_storage && !$hold->get_from_storage->found, 'The waiting hold is back in the queue' );
+
+    $item = $new_item->();
+    $hold = $hold_on->( $item, 'waiting' );
+    is_deeply(
+        $checkout->( $item, { hold_action => 'cancel' } ), [ 201, undef ],
+        'Waiting hold, cancel: checked out'
+    );
+    is( Koha::Holds->find( $hold->id ), undef, 'The waiting hold is cancelled' );
+
+    # No hold
+    is_deeply(
+        $checkout->( $new_item->(), { hold_action => 'cancel' } ), [ 400, 'hold_handling_not_applicable' ],
+        'No hold, cancel: rejected'
+    );
+
+    # Pending recall of another patron
+    $item = $new_item->();
+    my $recall = $recall_on->($item);
+    is_deeply( $checkout->($item), [ 201, undef ], 'Pending recall, no choice: checked out' );
+    is( $recall->get_from_storage->status, 'requested', 'The pending recall is kept' );
+
+    $item   = $new_item->();
+    $recall = $recall_on->($item);
+    is_deeply(
+        $checkout->( $item, { recall_action => 'cancel' } ), [ 201, undef ],
+        'Pending recall, cancel: checked out'
+    );
+    is( $recall->get_from_storage->status, 'cancelled', 'The pending recall is cancelled' );
+
+    $item = $new_item->();
+    $recall_on->($item);
+    is_deeply(
+        $checkout->( $item, { recall_action => 'revert' } ), [ 400, 'revert_recall_requires_waiting_recall' ],
+        'Pending recall, revert: rejected'
+    );
+    is( $checked_out->($item), 0, 'Not checked out' );
+
+    # Waiting recall of another patron
+    $item = $new_item->();
+    $recall_on->( $item, 'waiting' );
+    is_deeply( $checkout->($item), [ 400, 'recall_handling_required' ], 'Waiting recall, no choice: rejected' );
+
+    is_deeply(
+        $checkout->( $item, { recall_action => 'keep' } ), [ 400, undef ],
+        'Waiting recall, invalid recall_action: rejected by the spec'
+    );
+
+    $item   = $new_item->();
+    $recall = $recall_on->( $item, 'waiting' );
+    is_deeply(
+        $checkout->( $item, { recall_action => 'revert' } ), [ 201, undef ],
+        'Waiting recall, revert: checked out'
+    );
+    is( $recall->get_from_storage->status, 'requested', 'The waiting recall is back to requested' );
+
+    # No recall
+    is_deeply(
+        $checkout->( $new_item->(), { recall_action => 'revert' } ), [ 400, 'recall_handling_not_applicable' ],
+        'No recall, revert: rejected'
+    );
 
     $schema->storage->txn_rollback;
 };

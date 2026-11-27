@@ -30,6 +30,7 @@ use Koha::Items;
 use Koha::Libraries;
 use Koha::Old::Checkouts;
 use Koha::Patrons;
+use Koha::Recalls;
 use Koha::Token;
 
 use Scalar::Util qw( blessed );
@@ -297,6 +298,10 @@ sub add {
 
         my $overrides = $availability->legacy_override_params;
 
+        # What to do with the hold or recall of another patron the item has
+        my $handling = $c->_hold_and_recall_handling($availability)
+            or return;
+
         # AddIssue reads the library from the user environment
         my $userenv = C4::Context->userenv;
         local $userenv->{branch} = $library_id;
@@ -306,10 +311,14 @@ sub add {
                 return AddIssue(
                     $patron,
                     $item->barcode,
-                    undef, undef, undef, undef,
+                    undef,
+                    $handling->{hold_action},
+                    undef, undef,
                     {
                         confirmations => $overrides->{confirmations},
                         forced        => $overrides->{forced},
+                        cancel_recall => $handling->{recall_action},
+                        recall_id     => $handling->{recall_id},
                     }
                 );
             }
@@ -737,6 +746,92 @@ sub _checkout_availability {
             overrides => $c->stash('koha.overrides') // {},
         }
     );
+}
+
+=head3 _hold_and_recall_handling
+
+    my $handling = $c->_hold_and_recall_handling($availability)
+        or return;
+
+Validates what the request says to do with the hold or the recall of
+another patron the checkout involves (the I<hold_action> and
+I<recall_action> query parameters) and returns a hashref with:
+
+=over 4
+
+=item I<hold_action>: C<cancel>, C<revert> or undef, for the hold
+
+=item I<recall_action>: C<cancel>, C<revert> or undef, for the recall
+
+=item I<recall_id>: the id of the recall, whenever there is one (as the
+legacy checkout page does)
+
+=back
+
+They are passed to AddIssue.
+
+A hold or recall is involved when its key is among the confirmations or the
+overridden blockers: C<reserved>, C<reserve_waiting>, C<transferred> or
+C<processing> for holds (waiting unless C<reserved>), C<recalled> for
+recalls.
+
+Renders a 400 and returns nothing if the choice is not valid.
+
+=cut
+
+sub _hold_and_recall_handling {
+    my ( $c, $availability ) = @_;
+
+    my $involved = { %{ $availability->confirmations }, %{ $availability->forced } };
+
+    my ($hold_key) = grep { exists $involved->{$_} } @{ Koha::Item::Availability::Checkout->HOLD_KEYS };
+    my $recall_id  = exists $involved->{recalled} ? $involved->{recalled}->{recall_id} : undef;
+    my $recall     = defined $recall_id           ? Koha::Recalls->find($recall_id)    : undef;
+
+    my $kinds = {
+        hold => {
+            involved => defined $hold_key,
+            waiting  => defined $hold_key && $hold_key ne 'reserved',
+        },
+        recall => {
+            involved => exists $involved->{recalled},
+            waiting  => $recall && $recall->waiting,
+        },
+    };
+
+    my $action = {};
+    for my $kind (qw( hold recall )) {
+        my $requested   = $c->param("${kind}_action");
+        my $is_involved = $kinds->{$kind}->{involved};
+        my $is_waiting  = $kinds->{$kind}->{waiting};
+
+        my ( $error, $error_code );
+        if ( $requested && !$is_involved ) {
+            ( $error, $error_code ) = ( "The item has no $kind of another patron", "${kind}_handling_not_applicable" );
+        } elsif ( $requested && $requested eq 'revert' && !$is_waiting ) {
+            ( $error, $error_code ) =
+                ( "Only a waiting $kind can be reverted", "revert_${kind}_requires_waiting_${kind}" );
+        } elsif ( $is_waiting && !$requested ) {
+            ( $error, $error_code ) =
+                ( "The $kind is waiting: ${kind}_action is required", "${kind}_handling_required" );
+        }
+
+        if ($error) {
+            $c->render(
+                status  => 400,
+                openapi => { error => $error, error_code => $error_code },
+            );
+            return;
+        }
+
+        $action->{$kind} = $requested;
+    }
+
+    return {
+        hold_action   => $action->{hold},
+        recall_action => $action->{recall},
+        recall_id     => $recall_id,
+    };
 }
 
 1;
