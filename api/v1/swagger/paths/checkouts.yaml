@@ -119,6 +119,21 @@
             library_id:
               type: string
               description: Library the checkout is made at (defaults to the logged in library)
+            due_date:
+              type: string
+              format: date-time
+              description: |
+                Due date of the checkout. Requires SpecifyDueDate. Defaults to
+                the loan period of the circulation rules, or to the end of the
+                day for on-site checkouts
+            auto_renew:
+              type: boolean
+              description: |
+                Renew the checkout automatically. When false or not passed,
+                the circulation rules decide
+            onsite_checkout:
+              type: boolean
+              description: The checkout is an on-site checkout. Requires OnSiteCheckouts
           required:
             - patron_id
           additionalProperties: false
@@ -205,6 +220,9 @@
 
           * `item_id_or_external_id_required`: neither `item_id` nor `external_id` was passed
           * `invalid_parameter_value`: `library_id` is not a valid library
+          * `due_date_not_allowed`: `due_date` was passed but SpecifyDueDate is disabled
+          * `onsite_checkouts_disabled`: `onsite_checkout` was requested but
+            OnSiteCheckouts is disabled
           * `hold_handling_required`: the item has a waiting, in transit or in
             processing hold of another patron, pass `hold_action`
           * `recall_handling_required`: the item has a waiting recall of another
@@ -652,6 +670,17 @@
         description: Internal identifier of the library the checkout would take place at
         required: false
         type: string
+      - name: due_date
+        in: query
+        description: Due date the checkout would have. Requires SpecifyDueDate
+        required: false
+        type: string
+        format: date-time
+      - name: onsite_checkout
+        in: query
+        description: The checkout would be an on-site checkout. Requires OnSiteCheckouts
+        required: false
+        type: boolean
       - name: x-koha-override
         in: header
         required: false
@@ -705,6 +734,9 @@
           Bad request. Possible `error_code` attribute values:
 
           * `invalid_parameter_value`: `library_id` is not a valid library
+          * `due_date_not_allowed`: `due_date` was passed but SpecifyDueDate is disabled
+          * `onsite_checkouts_disabled`: `onsite_checkout` was requested but
+            OnSiteCheckouts is disabled
         schema:
           $ref: "../swagger.yaml#/definitions/error"
       "403":

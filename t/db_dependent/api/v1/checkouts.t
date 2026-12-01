@@ -18,11 +18,12 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 120;
+use Test::More tests => 121;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
 use t::lib::TestBuilder;
+use t::lib::Dates;
 
 use DateTime;
 
@@ -841,6 +842,113 @@ subtest 'add() hold and recall handling tests' => sub {
     is_deeply(
         $checkout->( $new_item->(), { recall_action => 'revert' } ), [ 400, 'recall_handling_not_applicable' ],
         'No recall, revert: rejected'
+    );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() checkout attributes tests' => sub {
+
+    plan tests => 25;
+
+    $schema->storage->txn_begin;
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => {
+                maxissueqty       => 10,
+                maxonsiteissueqty => 10,
+                issuelength       => 7,
+            },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $patron   = build_patron();
+    my $new_item = sub { return $builder->build_sample_item( { library => $library->id } ) };
+
+    my $due     = dt_from_string()->add( days => 10 )->set( hour => 12, minute => 0, second => 0 );
+    my $due_str = output_pref( { dt => $due, dateformat => 'rfc3339' } );
+
+    # SpecifyDueDate
+    t::lib::Mocks::mock_preference( 'SpecifyDueDate', 0 );
+    my $item = $new_item->();
+    $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron->id, due_date => $due_str } )
+        ->status_is(400)
+        ->json_is( '/error_code' => 'due_date_not_allowed', 'due_date requires SpecifyDueDate' );
+    $t->get_ok( "$url/availability?patron_id="
+            . $patron->id
+            . "&item_id="
+            . $item->id
+            . "&due_date="
+            . ( $due_str =~ s/\+/%2B/gr ) )
+        ->status_is(400)
+        ->json_is( '/error_code' => 'due_date_not_allowed', 'Also on the availability check' );
+
+    t::lib::Mocks::mock_preference( 'SpecifyDueDate', 1 );
+    $t->post_ok(
+        $url => json => {
+            item_id    => $item->id, patron_id => $patron->id, due_date => $due_str,
+            auto_renew => Mojo::JSON->true
+        }
+    )->status_is(201);
+    my $checkout = $item->get_from_storage->checkout;
+    is( t::lib::Dates::compare( $checkout->date_due, $due ), 0, 'The requested due date is used' );
+    is( $checkout->auto_renew,                               1, 'auto_renew is set' );
+
+    # A due date in the past needs confirmation
+    my $past     = dt_from_string()->subtract( days => 2 );
+    my $past_str = output_pref( { dt => $past, dateformat => 'rfc3339' } );
+    $item = $new_item->();
+    $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron->id, due_date => $past_str } )
+        ->status_is(412)
+        ->json_has( '/confirms/invalid_date', 'A due date in the past needs confirmation' );
+
+    # OnSiteCheckouts
+    t::lib::Mocks::mock_preference( 'OnSiteCheckouts', 0 );
+    $item = $new_item->();
+    $t->post_ok(
+        $url => json => { item_id => $item->id, patron_id => $patron->id, onsite_checkout => Mojo::JSON->true } )
+        ->status_is(400)
+        ->json_is( '/error_code' => 'onsite_checkouts_disabled', 'onsite_checkout requires OnSiteCheckouts' );
+    $t->get_ok( "$url/availability?patron_id=" . $patron->id . "&item_id=" . $item->id . "&onsite_checkout=false" )
+        ->status_is( 200, 'onsite_checkout=false is not an on-site checkout' );
+
+    t::lib::Mocks::mock_preference( 'OnSiteCheckouts', 1 );
+    $t->post_ok(
+        $url => json => { item_id => $item->id, patron_id => $patron->id, onsite_checkout => Mojo::JSON->true } )
+        ->status_is(201)
+        ->json_is( '/onsite_checkout' => Mojo::JSON->true, 'On-site checkout' );
+    $checkout = $item->get_from_storage->checkout;
+    is(
+        t::lib::Dates::compare(
+            $checkout->date_due, dt_from_string()->truncate( to => 'day' )->set( hour => 23, minute => 59 )
+        ),
+        0,
+        'An on-site checkout without due date is due at the end of the day'
+    );
+
+    $item = $new_item->();
+    $t->post_ok(
+        $url => json => {
+            item_id         => $item->id, patron_id => $patron->id, due_date => $due_str,
+            onsite_checkout => Mojo::JSON->true
+        }
+    )->status_is(201);
+    is(
+        t::lib::Dates::compare( $item->get_from_storage->checkout->date_due, $due ), 0,
+        'An on-site checkout uses the requested due date'
     );
 
     $schema->storage->txn_rollback;

@@ -186,11 +186,21 @@ sub get_availability {
         my $library_id = $c->_checkout_library_id( $c->param('library_id'), '/query/library_id' )
             or return;
 
+        my $options = $c->_checkout_options(
+            {
+                due_date        => $c->param('due_date'),
+                onsite_checkout => $c->param('onsite_checkout'),
+                path            => '/query',
+            }
+        ) or return;
+
         my $availability = $c->_checkout_availability(
             {
-                item    => $item,
-                patron  => $patron,
-                library => $library_id,
+                item            => $item,
+                patron          => $patron,
+                library         => $library_id,
+                due_date        => $options->{due_date},
+                onsite_checkout => $options->{onsite_checkout},
             }
         );
 
@@ -261,11 +271,21 @@ sub add {
         return $c->render_resource_not_found("Patron")
             unless $patron;
 
+        my $options = $c->_checkout_options(
+            {
+                due_date        => $body->{due_date},
+                onsite_checkout => $body->{onsite_checkout},
+                path            => '/body',
+            }
+        ) or return;
+
         my $availability = $c->_checkout_availability(
             {
-                item    => $item,
-                patron  => $patron,
-                library => $library_id,
+                item            => $item,
+                patron          => $patron,
+                library         => $library_id,
+                due_date        => $options->{due_date},
+                onsite_checkout => $options->{onsite_checkout},
             }
         );
 
@@ -315,10 +335,12 @@ sub add {
                 return AddIssue(
                     $patron,
                     $item->barcode,
-                    undef,
+                    $options->{due_date},
                     $handling->{hold_action},
                     undef, undef,
                     {
+                        onsite_checkout        => $options->{onsite_checkout},
+                        auto_renew             => $body->{auto_renew} ? 1 : 0,
                         confirmations          => $overrides->{confirmations},
                         forced                 => $overrides->{forced},
                         cancel_recall          => $handling->{recall_action},
@@ -744,13 +766,84 @@ sub _checkout_availability {
 
     return $params->{item}->checkout_availability(
         {
-            patron    => $params->{patron},
-            user      => $c->stash('koha.user'),
-            library   => $params->{library},
-            interface => 'intranet',
-            overrides => $c->stash('koha.overrides') // {},
+            patron          => $params->{patron},
+            user            => $c->stash('koha.user'),
+            library         => $params->{library},
+            interface       => 'intranet',
+            due_date        => $params->{due_date},
+            onsite_checkout => $params->{onsite_checkout},
+            overrides       => $c->stash('koha.overrides') // {},
         }
     );
+}
+
+=head3 _checkout_options
+
+    my $options = $c->_checkout_options(
+        {
+            due_date        => $due_date,           # RFC3339 string
+            onsite_checkout => $onsite_checkout,
+            path            => '/body',             # or '/query', for errors
+        }
+    ) or return;
+
+Validates the checkout attributes that change the availability check, and
+returns a hashref with I<due_date> (a DateTime, or undef for the loan period
+of the circulation rules) and I<onsite_checkout> (0 or 1).
+
+As on the legacy checkout page, I<due_date> requires I<SpecifyDueDate>,
+I<onsite_checkout> requires I<OnSiteCheckouts>, and on-site checkouts without
+a due date are due at the end of the day.
+
+Renders a 400 and returns nothing if they are not valid.
+
+=cut
+
+sub _checkout_options {
+    my ( $c, $params ) = @_;
+
+    # Query parameters are not coerced to booleans
+    my $onsite_checkout = $params->{onsite_checkout};
+    $onsite_checkout = ( $onsite_checkout && $onsite_checkout ne 'false' ) ? 1 : 0;
+
+    if ( $onsite_checkout && !C4::Context->preference('OnSiteCheckouts') ) {
+        $c->render(
+            status  => 400,
+            openapi => {
+                error      => 'On-site checkouts are disabled',
+                error_code => 'onsite_checkouts_disabled',
+            }
+        );
+        return;
+    }
+
+    my $due_date;
+    if ( defined $params->{due_date} ) {
+
+        unless ( C4::Context->preference('SpecifyDueDate') ) {
+            $c->render(
+                status  => 400,
+                openapi => {
+                    error      => 'Specifying a due date is not allowed',
+                    error_code => 'due_date_not_allowed',
+                }
+            );
+            return;
+        }
+
+        $due_date = eval { dt_from_string( $params->{due_date}, 'rfc3339' ) };
+        unless ($due_date) {
+            $c->render_invalid_parameter_value( { path => $params->{path} . '/due_date' } );
+            return;
+        }
+    } elsif ($onsite_checkout) {
+        $due_date = dt_from_string()->truncate( to => 'day' )->set( hour => 23, minute => 59 );
+    }
+
+    return {
+        due_date        => $due_date,
+        onsite_checkout => $onsite_checkout,
+    };
 }
 
 =head3 _hold_and_recall_handling
