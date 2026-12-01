@@ -18,25 +18,54 @@ export class CheckoutAPIClient {
                         "x-koha-embed": "item",
                     },
                 }),
-            // The caller handles the 403 (blockers) and 412 (confirmations)
-            // responses, from the thrown error's status and body
-            create: (body, { confirmation, overrides } = {}) =>
-                this.httpClient.post({
-                    endpoint:
-                        "checkouts" +
-                        (confirmation
-                            ? `?confirmation=${encodeURIComponent(confirmation)}`
-                            : ""),
+            /**
+             * Check an item out. Resolves to { checkout, session }: the
+             * created checkout and the checkout session token to pass on
+             * the next checkout for the same patron.
+             *
+             * The caller handles the 403 (blockers) and 412 (confirmations)
+             * responses, from the thrown error's status and body. The recall
+             * is embedded in the `recalled` confirmation, so the caller knows
+             * whether it can be reverted.
+             */
+            create: async (
+                body,
+                {
+                    confirmation,
+                    overrides,
+                    hold_action,
+                    recall_action,
+                    session,
+                } = {}
+            ) => {
+                const query = new URLSearchParams();
+                if (confirmation) query.set("confirmation", confirmation);
+                if (hold_action) query.set("hold_action", hold_action);
+                if (recall_action) query.set("recall_action", recall_action);
+                const qs = query.toString();
+
+                const response = await this.httpClient.post({
+                    endpoint: "checkouts" + (qs ? `?${qs}` : ""),
                     body,
                     headers: {
-                        "x-koha-embed": "item,item.biblio",
+                        "x-koha-embed": "item,item.biblio,recall",
                         ...(overrides?.length
                             ? { "x-koha-override": overrides.join(",") }
                             : {}),
+                        ...(session
+                            ? { "x-koha-checkout-session": session }
+                            : {}),
                     },
                     mark_submitting: false,
+                    return_response: true,
                     config,
-                }),
+                });
+
+                return {
+                    checkout: await response.json(),
+                    session: response.headers.get("x-koha-checkout-session"),
+                };
+            },
         };
     }
 }

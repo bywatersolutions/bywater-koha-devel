@@ -16,6 +16,8 @@
             @submit="onBarcodeScan"
         />
 
+        <CheckoutSettings :disabled="isInputBlocked" />
+
         <ConfirmationModal
             :entry="pendingEntry"
             :can-override="store.canOverride(pendingEntry)"
@@ -41,12 +43,14 @@ import { storeToRefs } from "pinia";
 import { useCheckoutStore } from "../../../stores/checkout.js";
 import BarcodeInput from "./BarcodeInput.vue";
 import CheckedOutItems from "./CheckedOutItems.vue";
+import CheckoutSettings from "./CheckoutSettings.vue";
 import ConfirmationModal from "./ConfirmationModal.vue";
 
 export default {
     components: {
         BarcodeInput,
         CheckedOutItems,
+        CheckoutSettings,
         ConfirmationModal,
     },
     setup() {
@@ -96,13 +100,13 @@ export default {
             playAudioAlert();
         }
 
-        async function onConfirm(entry) {
-            await store.confirm(entry);
+        async function onConfirm(entry, choices) {
+            await store.confirm(entry, choices);
             playAudioAlert();
         }
 
-        async function onOverride(entry) {
-            await store.override(entry);
+        async function onOverride(entry, choices) {
+            await store.override(entry, choices);
             playAudioAlert();
         }
 

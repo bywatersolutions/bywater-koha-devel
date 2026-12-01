@@ -14,6 +14,40 @@ export const useCheckoutStore = defineStore("checkout", () => {
     const processing = ref(false);
     const lastError = ref(null);
 
+    // Checkout settings, as on the legacy page. The due date is kept only if
+    // remembered, on-site only with OnSiteCheckoutAutoCheck; the others stay
+    // as set for the next checkouts
+    const settings = reactive({
+        due_date: "",
+        remember_due_date: false,
+        auto_renew: false,
+        keep_loan_length: false,
+        onsite_checkout: false,
+    });
+
+    // Checkout session token: returned by each checkout, passed on the next
+    // one. Within a session, debt checks are not repeated (see POST
+    // /checkouts)
+    const sessionToken = ref(null);
+
+    // The patron the page checks out to (e.g. whether they opted out of
+    // automatic renewal)
+    const currentPatron = ref(null);
+    if (patronId) {
+        APIClient.patron.patrons
+            .get(patronId)
+            .then(p => {
+                currentPatron.value = p;
+            })
+            .catch(() => {});
+    }
+
+    const canAutoRenew = computed(
+        () =>
+            !!policy.set_automatic_renewal &&
+            currentPatron.value?.autorenew_checkouts !== false
+    );
+
     // Fetch libraries for name resolution
     APIClient.library.libraries
         .getAll()
@@ -107,6 +141,21 @@ export const useCheckoutStore = defineStore("checkout", () => {
             _forced: [],
             _overrides: [],
             _confirmation_token: null,
+            // The settings the item is checked out with. They are kept for
+            // the confirming request, as the confirmation token is bound to
+            // them
+            _settings: {
+                due_date: policy.specify_due_date ? settings.due_date : "",
+                onsite_checkout:
+                    !!policy.onsite_checkouts && settings.onsite_checkout,
+                auto_renew: canAutoRenew.value && settings.auto_renew,
+                keep_loan_length:
+                    !!policy.decrease_loan_high_holds &&
+                    settings.keep_loan_length,
+            },
+            // What to do with the hold or recall of another patron
+            _hold_action: null,
+            _recall_action: null,
         };
         checkouts.value.unshift(entry);
         return _attempt(checkouts.value[0]);
@@ -114,9 +163,12 @@ export const useCheckoutStore = defineStore("checkout", () => {
 
     /**
      * Confirm the confirmations of a pending entry (412 flow): the request
-     * is repeated with the confirmation token.
+     * is repeated with the confirmation token, and the choices made in the
+     * confirmation dialog (what to do with the hold or recall of another
+     * patron, keeping the loan length of an item in high demand).
      */
-    function confirm(entry) {
+    function confirm(entry, choices = {}) {
+        _applyChoices(entry, choices);
         return _attempt(entry, { confirmation: entry._confirmation_token });
     }
 
@@ -124,9 +176,16 @@ export const useCheckoutStore = defineStore("checkout", () => {
      * Override the blockers of a blocked entry (403 flow): the request is
      * repeated overriding them. Confirmations may still be required.
      */
-    function override(entry) {
+    function override(entry, choices = {}) {
+        _applyChoices(entry, choices);
         entry._overrides = Object.keys(entry._blockers);
         return _attempt(entry);
+    }
+
+    function _applyChoices(entry, choices) {
+        entry._hold_action = choices.hold_action || null;
+        entry._recall_action = choices.recall_action || null;
+        if (choices.keep_loan_length) entry._settings.keep_loan_length = true;
     }
 
     /**
@@ -145,12 +204,28 @@ export const useCheckoutStore = defineStore("checkout", () => {
 
         const body = { external_id: entry._barcode, patron_id: patronId };
         if (libraryId) body.library_id = libraryId;
+        const s = entry._settings;
+        if (s.due_date) body.due_date = s.due_date;
+        if (s.onsite_checkout) body.onsite_checkout = true;
+        if (s.auto_renew) body.auto_renew = true;
+
+        // Keeping the loan length of an item in high demand is an override
+        const overrides = [
+            ...entry._overrides,
+            ...(s.keep_loan_length ? ["high_holds"] : []),
+        ];
 
         try {
-            const data = await APIClient.checkout.checkouts.create(body, {
-                confirmation,
-                overrides: entry._overrides,
-            });
+            const { checkout: data, session } =
+                await APIClient.checkout.checkouts.create(body, {
+                    confirmation,
+                    overrides,
+                    hold_action: entry._hold_action,
+                    recall_action: entry._recall_action,
+                    session: sessionToken.value,
+                });
+            if (session) sessionToken.value = session;
+            _afterCheckout();
 
             // The checkout does not list the overridden blockers: they are
             // the ones sent, as the request would fail otherwise
@@ -223,9 +298,37 @@ export const useCheckoutStore = defineStore("checkout", () => {
         return { status: "error", data };
     }
 
+    // The settings that are not kept for the next checkout are reset, as on
+    // the legacy page
+    function _afterCheckout() {
+        if (!settings.remember_due_date) settings.due_date = "";
+        if (!policy.onsite_checkout_auto_check)
+            settings.onsite_checkout = false;
+    }
+
     const _errorMessages = {
         library_not_allowed: $__(
             "Checkouts are restricted to the logged in library."
+        ),
+        due_date_not_allowed: $__("Specifying a due date is not allowed."),
+        onsite_checkouts_disabled: $__("On-site checkouts are disabled."),
+        auto_renew_not_allowed: $__(
+            "Setting automatic renewal is not allowed."
+        ),
+        patron_opted_out_of_auto_renewal: $__(
+            "The patron opted out of automatic renewal."
+        ),
+        hold_handling_required: $__(
+            "The item is on hold for another patron: choose what to do with the hold."
+        ),
+        recall_handling_required: $__(
+            "The item is recalled by another patron: choose what to do with the recall."
+        ),
+        revert_hold_requires_waiting_hold: $__(
+            "Only a waiting hold can be reverted."
+        ),
+        revert_recall_requires_waiting_recall: $__(
+            "Only a waiting recall can be reverted."
         ),
         item_id_not_matching_external_id: $__(
             "The item id and the barcode belong to different items."
@@ -241,6 +344,9 @@ export const useCheckoutStore = defineStore("checkout", () => {
 
     return {
         policy,
+        settings,
+        canAutoRenew,
+        currentPatron,
         patronId,
         libraries,
         checkouts,

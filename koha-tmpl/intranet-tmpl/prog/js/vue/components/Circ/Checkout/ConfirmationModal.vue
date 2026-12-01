@@ -56,6 +56,115 @@
                         </ul>
                     </div>
 
+                    <!-- What to do with the hold or the recall of another
+                         patron, as on the legacy page: a pending one is kept
+                         unless cancelled, a waiting one is reverted unless
+                         cancelled -->
+                    <div
+                        v-if="holdKey"
+                        class="checkout-hold-options"
+                        role="group"
+                        :aria-label="$__('Hold of another patron')"
+                    >
+                        <p v-if="holdKey === 'reserved'">
+                            <input
+                                id="checkout-cancel-hold"
+                                type="checkbox"
+                                :checked="holdAction === 'cancel'"
+                                @change="
+                                    holdAction = $event.target.checked
+                                        ? 'cancel'
+                                        : null
+                                "
+                            />
+                            <label for="checkout-cancel-hold">{{
+                                $__("Cancel hold")
+                            }}</label>
+                        </p>
+                        <template v-else>
+                            <p>
+                                <input
+                                    id="checkout-revert-hold"
+                                    v-model="holdAction"
+                                    type="radio"
+                                    value="revert"
+                                />
+                                <label for="checkout-revert-hold">{{
+                                    revertHoldLabel
+                                }}</label>
+                            </p>
+                            <p>
+                                <input
+                                    id="checkout-cancel-hold"
+                                    v-model="holdAction"
+                                    type="radio"
+                                    value="cancel"
+                                />
+                                <label for="checkout-cancel-hold">{{
+                                    $__("Cancel hold")
+                                }}</label>
+                            </p>
+                        </template>
+                    </div>
+
+                    <div
+                        v-if="recalled"
+                        class="checkout-recall-options"
+                        role="group"
+                        :aria-label="$__('Recall of another patron')"
+                    >
+                        <p v-if="!recallWaiting">
+                            <input
+                                id="checkout-cancel-recall"
+                                type="checkbox"
+                                :checked="recallAction === 'cancel'"
+                                @change="
+                                    recallAction = $event.target.checked
+                                        ? 'cancel'
+                                        : null
+                                "
+                            />
+                            <label for="checkout-cancel-recall">{{
+                                $__("Cancel recall")
+                            }}</label>
+                        </p>
+                        <template v-else>
+                            <p>
+                                <input
+                                    id="checkout-revert-recall"
+                                    v-model="recallAction"
+                                    type="radio"
+                                    value="revert"
+                                />
+                                <label for="checkout-revert-recall">{{
+                                    $__("Revert waiting status")
+                                }}</label>
+                            </p>
+                            <p>
+                                <input
+                                    id="checkout-cancel-recall"
+                                    v-model="recallAction"
+                                    type="radio"
+                                    value="cancel"
+                                />
+                                <label for="checkout-cancel-recall">{{
+                                    $__("Cancel recall")
+                                }}</label>
+                            </p>
+                        </template>
+                    </div>
+
+                    <p v-if="highHolds" class="circ-override-high-holds">
+                        <input
+                            id="checkout-keep-loan-length-confirm"
+                            v-model="keepLoanLength"
+                            type="checkbox"
+                        />
+                        <label for="checkout-keep-loan-length-confirm">{{
+                            $__("Don't decrease loan length based on holds")
+                        }}</label>
+                    </p>
+
                     <p v-if="isBlocked && !canOverride">
                         {{ $__("The item cannot be checked out.") }}
                     </p>
@@ -69,7 +178,7 @@
                             type="button"
                             class="btn btn-default approve"
                             :disabled="processing"
-                            @click="$emit('override', entry)"
+                            @click="$emit('override', entry, choices())"
                         >
                             <i class="fa fa-check"></i>
                             {{ $__("Override blocking and check out") }}
@@ -95,7 +204,7 @@
                             type="button"
                             class="btn btn-default approve"
                             :disabled="processing"
-                            @click="$emit('confirm', entry)"
+                            @click="$emit('confirm', entry, choices())"
                         >
                             <i class="fa fa-check"></i>
                             {{ $__("Yes, check out (Y)") }}
@@ -171,6 +280,68 @@ export default {
                 : checkoutMessages(props.entry._warnings, context.value)
         );
 
+        // The keys the user answers: the confirmations, or the blockers
+        // when they can be overridden
+        const answered = computed(() => {
+            if (!props.entry) return {};
+            if (isBlocked.value)
+                return props.canOverride ? props.entry._blockers || {} : {};
+            return props.entry._confirms || {};
+        });
+
+        const HOLD_KEYS = [
+            "reserved",
+            "reserve_waiting",
+            "transferred",
+            "processing",
+        ];
+        const holdKey = computed(
+            () => HOLD_KEYS.find(key => key in answered.value) || null
+        );
+        const revertHoldLabel = computed(
+            () =>
+                ({
+                    transferred: $__("Revert hold transfer status"),
+                    processing: $__("Revert In Processing status"),
+                })[holdKey.value] || $__("Revert waiting status")
+        );
+
+        // The recall is embedded in the payload (x-koha-embed: recall)
+        const recalled = computed(() => answered.value.recalled || null);
+        const recallWaiting = computed(
+            () => recalled.value?.recall?.status === "waiting"
+        );
+
+        const highHolds = computed(
+            () => !isBlocked.value && "high_holds" in answered.value
+        );
+
+        const holdAction = ref(null);
+        const recallAction = ref(null);
+        const keepLoanLength = ref(false);
+
+        // Legacy defaults: waiting ones are reverted, pending ones are kept
+        watch(
+            [() => props.entry, holdKey, recallWaiting],
+            () => {
+                holdAction.value =
+                    holdKey.value && holdKey.value !== "reserved"
+                        ? "revert"
+                        : null;
+                recallAction.value = recallWaiting.value ? "revert" : null;
+                keepLoanLength.value = false;
+            },
+            { immediate: true }
+        );
+
+        function choices() {
+            return {
+                hold_action: holdAction.value,
+                recall_action: recallAction.value,
+                keep_loan_length: keepLoanLength.value,
+            };
+        }
+
         // The other patron, as HTML. $patron_to_html escapes its output and
         // shows 'A patron from <library>' when the patron is redacted. If the
         // patron could not be fetched, only its id is known.
@@ -194,7 +365,7 @@ export default {
             const key = event.key?.toLowerCase();
             if (key === "y") {
                 event.preventDefault();
-                emit("confirm", props.entry);
+                emit("confirm", props.entry, choices());
             } else if (key === "n") {
                 event.preventDefault();
                 emit("dismiss", props.entry);
@@ -227,6 +398,15 @@ export default {
             messages,
             warnings,
             patronHtml,
+            holdKey,
+            revertHoldLabel,
+            recalled,
+            recallWaiting,
+            highHolds,
+            holdAction,
+            recallAction,
+            keepLoanLength,
+            choices,
         };
     },
 };

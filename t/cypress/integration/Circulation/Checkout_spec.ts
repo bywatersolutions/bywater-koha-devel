@@ -252,6 +252,117 @@ describe("Circulation - Check out", () => {
         });
     });
 
+    it("checks out with the checkout settings, within a checkout session", () => {
+        // The settings shown depend on the module policy (system preferences)
+        const prefs = {
+            OnSiteCheckouts: "1",
+            OnSiteCheckoutAutoCheck: "0",
+        };
+        const original = {};
+        createPatron().then(patron => {
+            createItem().then(({ item: first }) => {
+                createItem().then(({ item: second }) => {
+                    visitCheckout(patron);
+                    dbQuery(
+                        "SELECT variable, value FROM systempreferences WHERE variable IN (?, ?)",
+                        Object.keys(prefs)
+                    ).then(rows => {
+                        for (const { variable, value } of rows) {
+                            original[variable] = value;
+                            // In case the test fails before restoring them
+                            cleanupQueryLater(
+                                "UPDATE systempreferences SET value=? WHERE variable=?",
+                                [value, variable]
+                            );
+                        }
+                    });
+                    for (const [variable, value] of Object.entries(prefs)) {
+                        cy.set_syspref(variable, value);
+                    }
+                    visitCheckout(patron);
+
+                    cy.get("#checkout-onsite").should("not.be.checked").check();
+                    checkout(first.external_id).then(
+                        ({ request, response }) => {
+                            expect(request.body.onsite_checkout).to.eq(true);
+                            expect(response.statusCode).to.eq(201);
+                            expect(response.body.onsite_checkout).to.eq(true);
+                            expect(
+                                response.headers["x-koha-checkout-session"]
+                            ).to.be.a("string");
+                        }
+                    );
+                    // Without OnSiteCheckoutAutoCheck, it is not kept
+                    cy.get("#checkout-onsite").should("not.be.checked");
+
+                    // The next checkout belongs to the same checkout session
+                    checkout(second.external_id).then(
+                        ({ request, response }) => {
+                            expect(
+                                request.headers["x-koha-checkout-session"]
+                            ).to.be.a("string");
+                            expect(request.body).not.to.have.property(
+                                "onsite_checkout"
+                            );
+                            expect(response.statusCode).to.eq(201);
+                        }
+                    );
+                    checkedOutTo(second).should("eq", patron.patron_id);
+                });
+            });
+        });
+        // Restore the preferences through the API, so caches are cleared
+        cy.then(() => {
+            for (const [variable, value] of Object.entries(original)) {
+                cy.set_syspref(variable, value);
+            }
+        });
+    });
+
+    it("reverts a waiting hold of another patron by default", () => {
+        createPatron().then(patron => {
+            createItem().then(({ item }) => {
+                cy.task("insertSampleHold", {
+                    item,
+                    library_id: LOGGED_IN_LIBRARY,
+                }).then(objects => {
+                    cleanupLater(objects);
+                    const hold = objects.hold;
+                    dbQuery(
+                        "UPDATE reserves SET found='W', priority=0, itemnumber=?, waitingdate=CURDATE() WHERE reserve_id=?",
+                        [item.item_id, hold.hold_id]
+                    );
+
+                    visitCheckout(patron);
+                    checkout(item.external_id)
+                        .its("response.statusCode")
+                        .should("eq", 412);
+
+                    checkoutModal().should(
+                        "contain",
+                        "Please confirm checkout"
+                    );
+                    cy.get("#checkout-revert-hold").should("be.checked");
+                    cy.get("#checkout-cancel-hold").should("not.be.checked");
+
+                    cy.get("#checkout-app .modal button.approve").click();
+                    cy.wait("@checkout").then(({ request, response }) => {
+                        expect(request.url).to.contain("hold_action=revert");
+                        expect(response.statusCode).to.eq(201);
+                    });
+
+                    checkedOutTo(item).should("eq", patron.patron_id);
+                    dbQuery("SELECT found FROM reserves WHERE reserve_id=?", [
+                        hold.hold_id,
+                    ]).then(rows => {
+                        expect(rows).to.have.length(1);
+                        expect(rows[0].found).to.eq(null);
+                    });
+                });
+            });
+        });
+    });
+
     it("redirects to the legacy page without a patron", () => {
         cy.request({
             url: "/cgi-bin/koha/circ/checkout.pl",
