@@ -941,7 +941,7 @@ sub _checkout_session_token {
 
     my $options = $c->_checkout_options(
         {
-            due_date        => $due_date,           # RFC3339 string
+            due_date        => $due_date,           # ISO 8601 / RFC3339 string
             onsite_checkout => $onsite_checkout,
             path            => '/body',             # or '/query', for errors
         }
@@ -991,7 +991,9 @@ sub _checkout_options {
             return;
         }
 
-        $due_date = eval { dt_from_string( $params->{due_date}, 'rfc3339' ) };
+        # Without a time zone offset, the time is in the Koha time zone (as
+        # for the return_date of POST /checkins)
+        $due_date = eval { dt_from_string( $params->{due_date}, 'iso' ) };
         unless ($due_date) {
             $c->render_invalid_parameter_value( { path => $params->{path} . '/due_date' } );
             return;

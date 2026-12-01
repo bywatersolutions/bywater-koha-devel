@@ -130,9 +130,10 @@
               type: string
               format: date-time
               description: |
-                Due date of the checkout. Requires SpecifyDueDate. Defaults to
-                the loan period of the circulation rules, or to the end of the
-                day for on-site checkouts
+                Due date of the checkout. If no time zone offset is given, the
+                time is in the Koha time zone. Requires SpecifyDueDate. Defaults
+                to the loan period of the circulation rules, or to the end of
+                the day for on-site checkouts
             auto_renew:
               type: boolean
               description: |
@@ -720,7 +721,9 @@
         type: string
       - name: due_date
         in: query
-        description: Due date the checkout would have. Requires SpecifyDueDate
+        description: |
+          Due date the checkout would have. If no time zone offset is given,
+          the time is in the Koha time zone. Requires SpecifyDueDate
         required: false
         type: string
         format: date-time

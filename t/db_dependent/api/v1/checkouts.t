@@ -858,7 +858,7 @@ subtest 'add() hold and recall handling tests' => sub {
 
 subtest 'add() checkout attributes tests' => sub {
 
-    plan tests => 31;
+    plan tests => 34;
 
     $schema->storage->txn_begin;
 
@@ -929,6 +929,16 @@ subtest 'add() checkout attributes tests' => sub {
     my $checkout = $item->get_from_storage->checkout;
     is( t::lib::Dates::compare( $checkout->date_due, $due ), 0, 'The requested due date is used' );
     is( $checkout->auto_renew,                               1, 'auto_renew is set' );
+
+    # Without a time zone offset, the time is in the Koha time zone
+    $item = $new_item->();
+    $t->post_ok( $url => json =>
+            { item_id => $item->id, patron_id => $patron->id, due_date => $due->strftime('%Y-%m-%dT%H:%M:%S') } )
+        ->status_is(201);
+    is(
+        t::lib::Dates::compare( $item->get_from_storage->checkout->date_due, $due ), 0,
+        'A due date without offset is in the Koha time zone'
+    );
 
     # A due date in the past needs confirmation
     my $past     = dt_from_string()->subtract( days => 2 );
