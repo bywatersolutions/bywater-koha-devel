@@ -620,6 +620,7 @@ sub check {
     $result->set_context( item   => $item );
     $result->set_context( patron => $patron );
     $result->set_context( user   => $user ) if $user;
+    $result->set_inputs( { due_date => $due_date, onsite_checkout => $onsite_checkout } );
 
     # CanBookBeIssued records a statistic for statistical patrons. Detect
     # them beforehand so checking availability has no side effects.

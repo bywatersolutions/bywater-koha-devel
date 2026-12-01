@@ -956,7 +956,7 @@ subtest 'add() checkout attributes tests' => sub {
 
 subtest 'add() high holds tests' => sub {
 
-    plan tests => 18;
+    plan tests => 27;
 
     $schema->storage->txn_begin;
 
@@ -1053,6 +1053,22 @@ subtest 'add() high holds tests' => sub {
         $days_from->( $checkout->( $item, { 'x-koha-override' => 'any' } )->date_due ),
         21, 'x-koha-override: any keeps the regular loan period'
     );
+
+    # Overriding high holds after the 412 doesn't invalidate the token
+    $item = $high_demand_item->();
+    my $body = { item_id => $item->id, patron_id => $patron->id };
+    my $token =
+        $t->post_ok( $url => json => $body )->status_is(412)->tx->res->json->{confirmation_token};
+    $t->post_ok( "$url?confirmation=$token" => { 'x-koha-override' => 'high_holds' } => json => $body )
+        ->status_is( 201, 'The token still covers the confirmations once high holds is overridden' );
+    is( $days_from->( $item->get_from_storage->checkout->date_due ), 21, 'Regular loan period' );
+
+    # The token is bound to the requested due date
+    $item  = $high_demand_item->();
+    $body  = { item_id => $item->id, patron_id => $patron->id, due_date => $earlier };
+    $token = $t->post_ok( $url => json => $body )->status_is(412)->tx->res->json->{confirmation_token};
+    $t->post_ok( "$url?confirmation=$token" => json => { %{$body}, due_date => $later } )
+        ->status_is( 412, 'The token is not valid for another due date' );
 
     # Without force_checkout, high_holds is honoured but any is not
     my $circulator = build_circulator();

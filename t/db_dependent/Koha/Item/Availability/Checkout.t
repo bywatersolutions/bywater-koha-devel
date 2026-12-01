@@ -722,7 +722,7 @@ subtest 'no side effects tests' => sub {
 
 subtest 'token binding tests' => sub {
 
-    plan tests => 7;
+    plan tests => 15;
 
     $schema->storage->txn_begin;
 
@@ -748,10 +748,59 @@ subtest 'token binding tests' => sub {
         'Token is not valid for another user'
     );
 
-    my $expired = Koha::Token->new->generate_jwt( { id => $result->_token_id, expires => time - 10 } );
+    my $expired = Koha::Token->new->encode_claims(
+        { %{ $result->_token_claims }, confirmations => ['additional_materials'] },
+        { expires                                    => time - 10 }
+    );
     ok( !$result->check_token($expired), 'Expired tokens are rejected' );
 
     ok( $result->to_api->{confirmation_token}, 'to_api includes a token' );
+
+    # The token covers the confirmations that were shown
+    my $covering = Koha::Token->new->encode_claims(
+        { %{ $result->_token_claims }, confirmations => [qw( additional_materials high_holds )] } );
+    ok( $result->check_token($covering), 'A token listing more confirmations than needed is valid' );
+
+    my $not_covering =
+        Koha::Token->new->encode_claims( { %{ $result->_token_claims }, confirmations => ['high_holds'] } );
+    ok( !$result->check_token($not_covering), 'A token not listing a confirmation is not valid' );
+
+    my $other_purpose = Koha::Token->new->encode_claims(
+        {
+            %{ $result->_token_claims }, purpose => 'checkout_session',
+            confirmations => ['additional_materials']
+        }
+    );
+    ok( !$result->check_token($other_purpose), 'Tokens for another purpose are not valid' );
+
+    ok( !$result->check_token( Koha::Token->new->generate_jwt( { id => 'whatever' } ) ), 'Other JWTs are not valid' );
+
+    # The token is bound to the inputs that change the check
+    t::lib::Mocks::mock_preference( 'OnSiteCheckouts', 1 );
+    my $due_date = dt_from_string()->add( days => 5 );
+    $result = $item->checkout_availability( { patron => $patron, user => $user, due_date => $due_date } );
+    $token  = $result->as_token;
+    ok(
+        $item->checkout_availability( { patron => $patron, user => $user, due_date => $due_date->clone } )
+            ->check_token($token),
+        'Valid for the same due date'
+    );
+    ok(
+        !$item->checkout_availability(
+            { patron => $patron, user => $user, due_date => $due_date->clone->add( days => 1 ) }
+        )->check_token($token),
+        'Not valid for another due date'
+    );
+    ok(
+        !$item->checkout_availability( { patron => $patron, user => $user } )->check_token($token),
+        'Not valid without the due date'
+    );
+    ok(
+        !$item->checkout_availability(
+            { patron => $patron, user => $user, due_date => $due_date->clone, onsite_checkout => 1 }
+        )->check_token($token),
+        'Not valid for an on-site checkout'
+    );
 
     $schema->storage->txn_rollback;
 };

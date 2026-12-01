@@ -21,7 +21,9 @@ use Modern::Perl;
 
 use base 'Koha::Result::Availability';
 
+use Koha::Exceptions;
 use Koha::Item::Availability::Checkout;
+use Koha::Token;
 
 =head1 NAME
 
@@ -32,7 +34,14 @@ Koha::Item::Availability::Checkout::Result - Typed availability result for check
 Subclass of L<Koha::Result::Availability> for checkout operations. The
 confirmation token is bound to the item, the patron and the user performing
 the checkout, so a token obtained for one patron cannot be used to check the
-item out to another one.
+item out to another one, and to the inputs that change the check (see
+L</set_inputs>).
+
+The token lists the confirmations that were shown. It is valid as long as
+it covers the confirmations of the current result: overriding something
+after getting the token (e.g. C<high_holds>) only removes confirmations, so
+it doesn't invalidate the token, while anything that adds a confirmation
+does.
 
 =head1 API
 
@@ -65,6 +74,97 @@ calling C<as_token> or C<check_token>.
 =cut
 
 sub token_params { [qw(item patron user)] }
+
+=head3 set_inputs
+
+    $result->set_inputs( { due_date => $due_date, onsite_checkout => 1 } );
+
+Records the inputs of the check that change its result: the requested
+I<due_date> (DateTime or undef) and I<onsite_checkout>. The confirmation
+token is bound to them.
+
+=cut
+
+sub set_inputs {
+    my ( $self, $inputs ) = @_;
+
+    $self->{inputs} = {
+        due_date        => $inputs->{due_date}        ? $inputs->{due_date}->epoch : undef,
+        onsite_checkout => $inputs->{onsite_checkout} ? 1                          : 0,
+    };
+
+    return $self;
+}
+
+=head3 as_token
+
+    my $token = $result->as_token;
+
+Returns a JWT confirmation token, valid for C<TOKEN_EXPIRY_SECONDS>. It
+carries the item, patron and user ids, the inputs (see L</set_inputs>) and
+the confirmation keys.
+
+=cut
+
+sub as_token {
+    my ($self) = @_;
+
+    return Koha::Token->new->encode_claims(
+        { %{ $self->_token_claims }, confirmations => [ sort keys %{ $self->{confirmations} } ] },
+        { expires                                  => time + $self->TOKEN_EXPIRY_SECONDS },
+    );
+}
+
+=head3 check_token
+
+    if ( $result->check_token($token) ) { ... }
+
+Returns true if I<$token> is a valid, unexpired confirmation token for the
+same item, patron, user and inputs, and it lists every confirmation of this
+result.
+
+=cut
+
+sub check_token {
+    my ( $self, $token ) = @_;
+
+    my $claims = Koha::Token->new->decode_claims($token);
+    return 0 unless ref $claims eq 'HASH' && ref $claims->{confirmations} eq 'ARRAY';
+
+    my $expected = $self->_token_claims;
+    for my $claim ( keys %{$expected} ) {
+        return 0 unless ( $claims->{$claim} // '' ) eq ( $expected->{$claim} // '' );
+    }
+
+    my $shown = { map { $_ => 1 } @{ $claims->{confirmations} } };
+    for my $key ( keys %{ $self->{confirmations} } ) {
+        return 0 unless $shown->{$key};
+    }
+
+    return 1;
+}
+
+=head3 _token_claims
+
+Returns the claims the confirmation token is bound to.
+
+=cut
+
+sub _token_claims {
+    my ($self) = @_;
+
+    my $claims = { purpose => 'checkout_confirmation' };
+    for my $key ( @{ $self->token_params } ) {
+        my $object = $self->{context}->{$key} // Koha::Exception->throw("Missing context for token: $key");
+        $claims->{"${key}_id"} = $object->id;
+    }
+
+    my $inputs = $self->{inputs} // {};
+    $claims->{due_date}        = $inputs->{due_date};
+    $claims->{onsite_checkout} = $inputs->{onsite_checkout} // 0;
+
+    return $claims;
+}
 
 =head3 promote_confirmation
 

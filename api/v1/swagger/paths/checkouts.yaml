@@ -89,8 +89,10 @@
       required, the request fails with a 412 carrying the availability and a
       `confirmation_token`: repeat the request passing it as the
       `confirmation` query parameter to confirm them. The token is bound to
-      the item, the patron, the user and the confirmations, and expires
-      after 5 minutes.
+      the item, the patron, the user, `due_date` and `onsite_checkout`, and
+      expires after 5 minutes. It lists the confirmations that were shown,
+      and is valid as long as it covers the current ones: overriding
+      `high_holds` on the confirming request doesn't invalidate it.
 
       When the item has a hold or a recall of another patron, the request
       that checks the item out says what to do with it, with the
