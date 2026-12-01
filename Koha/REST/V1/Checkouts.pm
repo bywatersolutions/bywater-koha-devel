@@ -302,6 +302,10 @@ sub add {
         my $handling = $c->_hold_and_recall_handling($availability)
             or return;
 
+        # An on-site checkout of the patron is switched to a regular one
+        # (SwitchOnSiteCheckouts), instead of being renewed
+        my $switch_onsite_checkout = exists $availability->warnings->{onsite_checkout_will_be_switched} ? 1 : 0;
+
         # AddIssue reads the library from the user environment
         my $userenv = C4::Context->userenv;
         local $userenv->{branch} = $library_id;
@@ -315,10 +319,11 @@ sub add {
                     $handling->{hold_action},
                     undef, undef,
                     {
-                        confirmations => $overrides->{confirmations},
-                        forced        => $overrides->{forced},
-                        cancel_recall => $handling->{recall_action},
-                        recall_id     => $handling->{recall_id},
+                        confirmations          => $overrides->{confirmations},
+                        forced                 => $overrides->{forced},
+                        cancel_recall          => $handling->{recall_action},
+                        recall_id              => $handling->{recall_id},
+                        switch_onsite_checkout => $switch_onsite_checkout,
                     }
                 );
             }

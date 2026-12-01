@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 119;
+use Test::More tests => 120;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -842,6 +842,58 @@ subtest 'add() hold and recall handling tests' => sub {
         $checkout->( $new_item->(), { recall_action => 'revert' } ), [ 400, 'recall_handling_not_applicable' ],
         'No recall, revert: rejected'
     );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() switches an on-site checkout' => sub {
+
+    plan tests => 6;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'OnSiteCheckouts',       1 );
+    t::lib::Mocks::mock_preference( 'SwitchOnSiteCheckouts', 1 );
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => {
+                maxissueqty       => 10,
+                maxonsiteissueqty => 10,
+                issuelength       => 7,
+                renewalsallowed   => 5,
+            },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+
+    my $patron = build_patron();
+    my $item   = $builder->build_sample_item( { library => $library->id } );
+
+    t::lib::Mocks::mock_userenv( { branchcode => $library->id } );
+    AddIssue( $patron, $item->barcode, undef, undef, undef, undef, { onsite_checkout => 1 } );
+    my $checkout_id = $item->checkout->id;
+
+    $t->post_ok( "//"
+            . $librarian->userid
+            . ":$password@/api/v1/checkouts" => json => { item_id => $item->id, patron_id => $patron->id } )
+        ->status_is(201)
+        ->json_is( '/onsite_checkout' => Mojo::JSON->false, 'The checkout is no longer on-site' );
+
+    my $checkout = $item->get_from_storage->checkout;
+    is( $checkout->onsite_checkout, 0,           'The stored checkout is no longer on-site' );
+    is( $checkout->renewals_count,  0,           'It was switched, not renewed' );
+    is( $checkout->borrowernumber,  $patron->id, 'It is still checked out to the patron' );
 
     $schema->storage->txn_rollback;
 };
