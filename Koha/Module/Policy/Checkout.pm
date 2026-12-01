@@ -97,9 +97,18 @@ sub _build_hashref {
     push @unforceable, @{ $class->HOLD_KEYS }
         unless C4::Context->preference('AllowHoldCheckoutOverride');
 
+    my $pref = sub { return $self->_boolean( C4::Context->preference(shift) ) };
+
     return {
         force_checkout       => $self->_boolean( $self->user->has_permission( { circulate => 'force_checkout' } ) ),
         unforceable_blockers => [ sort @unforceable ],
+
+        # Checkout settings
+        specify_due_date           => $pref->('SpecifyDueDate'),
+        set_automatic_renewal      => $pref->('AllowSetAutomaticRenewal'),
+        decrease_loan_high_holds   => $pref->('decreaseLoanHighHolds'),
+        onsite_checkouts           => $pref->('OnSiteCheckouts'),
+        onsite_checkout_auto_check => $pref->('OnSiteCheckoutAutoCheck'),
     };
 }
 

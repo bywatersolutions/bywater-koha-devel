@@ -10,7 +10,29 @@ properties:
     items:
       type: string
     description: Blockers that cannot be overridden with the `x-koha-override` header of `POST /checkouts`
+  specify_due_date:
+    type: boolean
+    description: The due date can be specified (SpecifyDueDate)
+  set_automatic_renewal:
+    type: boolean
+    description: Automatic renewal can be set on checkout (AllowSetAutomaticRenewal)
+  decrease_loan_high_holds:
+    type: boolean
+    description: |
+      The loan period is decreased for items in high demand (decreaseLoanHighHolds).
+      It can be kept with `x-koha-override: high_holds`
+  onsite_checkouts:
+    type: boolean
+    description: On-site checkouts are enabled (OnSiteCheckouts)
+  onsite_checkout_auto_check:
+    type: boolean
+    description: On-site checkout is selected by default (OnSiteCheckoutAutoCheck)
 required:
   - force_checkout
   - unforceable_blockers
+  - specify_due_date
+  - set_automatic_renewal
+  - decrease_loan_high_holds
+  - onsite_checkouts
+  - onsite_checkout_auto_check
 additionalProperties: false

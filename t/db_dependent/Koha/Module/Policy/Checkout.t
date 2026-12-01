@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 3;
+use Test::More tests => 4;
 
 use t::lib::TestBuilder;
 use t::lib::Mocks;
@@ -91,6 +91,35 @@ subtest 'to_hashref() tests' => sub {
     $hashref = Koha::Module::Policy::Checkout->new( { user => $superlibrarian, library => $library->branchcode } )
         ->to_hashref->{checkout};
     is( $hashref->{force_checkout}, 1, 'force_checkout is 1 for a superlibrarian' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'checkout settings tests' => sub {
+
+    plan tests => 10;
+
+    $schema->storage->txn_begin;
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $user    = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 0 } } );
+
+    my $settings = {
+        specify_due_date           => 'SpecifyDueDate',
+        set_automatic_renewal      => 'AllowSetAutomaticRenewal',
+        decrease_loan_high_holds   => 'decreaseLoanHighHolds',
+        onsite_checkouts           => 'OnSiteCheckouts',
+        onsite_checkout_auto_check => 'OnSiteCheckoutAutoCheck',
+    };
+
+    for my $value ( 0, 1 ) {
+        t::lib::Mocks::mock_preference( $_, $value ) for values %{$settings};
+        my $hashref = Koha::Module::Policy::Checkout->new( { user => $user, library => $library->branchcode } )
+            ->to_hashref->{checkout};
+        for my $key ( sort keys %{$settings} ) {
+            is( $hashref->{$key}, $value, "$key follows $settings->{$key} ($value)" );
+        }
+    }
 
     $schema->storage->txn_rollback;
 };
