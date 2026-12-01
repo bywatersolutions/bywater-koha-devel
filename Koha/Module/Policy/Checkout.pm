@@ -109,6 +109,7 @@ sub _build_hashref {
         decrease_loan_high_holds   => $pref->('decreaseLoanHighHolds'),
         onsite_checkouts           => $pref->('OnSiteCheckouts'),
         onsite_checkout_auto_check => $pref->('OnSiteCheckoutAutoCheck'),
+        onsite_checkouts_force     => $pref->('OnSiteCheckoutsForce'),
     };
 }
 

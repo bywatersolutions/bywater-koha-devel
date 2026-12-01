@@ -97,7 +97,7 @@ subtest 'to_hashref() tests' => sub {
 
 subtest 'checkout settings tests' => sub {
 
-    plan tests => 10;
+    plan tests => 12;
 
     $schema->storage->txn_begin;
 
@@ -110,6 +110,7 @@ subtest 'checkout settings tests' => sub {
         decrease_loan_high_holds   => 'decreaseLoanHighHolds',
         onsite_checkouts           => 'OnSiteCheckouts',
         onsite_checkout_auto_check => 'OnSiteCheckoutAutoCheck',
+        onsite_checkouts_force     => 'OnSiteCheckoutsForce',
     };
 
     for my $value ( 0, 1 ) {

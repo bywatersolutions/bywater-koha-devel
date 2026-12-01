@@ -27,6 +27,11 @@ properties:
   onsite_checkout_auto_check:
     type: boolean
     description: On-site checkout is selected by default (OnSiteCheckoutAutoCheck)
+  onsite_checkouts_force:
+    type: boolean
+    description: |
+      Blocked checkouts can still be on-site checkouts (OnSiteCheckoutsForce): the
+      blockers are relaxed for on-site checkouts
 required:
   - force_checkout
   - unforceable_blockers
@@ -35,4 +40,5 @@ required:
   - decrease_loan_high_holds
   - onsite_checkouts
   - onsite_checkout_auto_check
+  - onsite_checkouts_force
 additionalProperties: false
