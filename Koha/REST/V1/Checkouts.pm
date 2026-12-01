@@ -307,6 +307,29 @@ sub add {
             }
         ) or return;
 
+        # As on the legacy page, automatic renewal can only be set if allowed,
+        # and not for patrons who opted out
+        if ( $body->{auto_renew} ) {
+            unless ( C4::Context->preference('AllowSetAutomaticRenewal') ) {
+                return $c->render(
+                    status  => 400,
+                    openapi => {
+                        error      => 'Setting automatic renewal is not allowed',
+                        error_code => 'auto_renew_not_allowed',
+                    }
+                );
+            }
+            unless ( $patron->autorenew_checkouts ) {
+                return $c->render(
+                    status  => 400,
+                    openapi => {
+                        error      => 'The patron opted out of automatic renewal',
+                        error_code => 'patron_opted_out_of_auto_renewal',
+                    }
+                );
+            }
+        }
+
         my $session = $c->_checkout_session( $patron, $library_id );
 
         my $availability = $c->_checkout_availability(

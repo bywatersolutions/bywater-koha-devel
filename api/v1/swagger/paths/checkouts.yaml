@@ -136,8 +136,10 @@
             auto_renew:
               type: boolean
               description: |
-                Renew the checkout automatically. When false or not passed,
-                the circulation rules decide
+                Renew the checkout automatically. Requires
+                AllowSetAutomaticRenewal, and a patron who didn't opt out of
+                automatic renewal. When false or not passed, the circulation
+                rules decide
             onsite_checkout:
               type: boolean
               description: The checkout is an on-site checkout. Requires OnSiteCheckouts
@@ -265,6 +267,10 @@
           * `due_date_not_allowed`: `due_date` was passed but SpecifyDueDate is disabled
           * `onsite_checkouts_disabled`: `onsite_checkout` was requested but
             OnSiteCheckouts is disabled
+          * `auto_renew_not_allowed`: `auto_renew` was requested but
+            AllowSetAutomaticRenewal is disabled
+          * `patron_opted_out_of_auto_renewal`: `auto_renew` was requested but
+            the patron opted out of automatic renewal
           * `hold_handling_required`: the item has a waiting, in transit or in
             processing hold of another patron, pass `hold_action`
           * `recall_handling_required`: the item has a waiting recall of another

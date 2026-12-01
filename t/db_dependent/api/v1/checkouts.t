@@ -858,7 +858,7 @@ subtest 'add() hold and recall handling tests' => sub {
 
 subtest 'add() checkout attributes tests' => sub {
 
-    plan tests => 25;
+    plan tests => 31;
 
     $schema->storage->txn_begin;
 
@@ -906,6 +906,20 @@ subtest 'add() checkout attributes tests' => sub {
         ->json_is( '/error_code' => 'due_date_not_allowed', 'Also on the availability check' );
 
     t::lib::Mocks::mock_preference( 'SpecifyDueDate', 1 );
+
+    # AllowSetAutomaticRenewal and the patron's opt-out
+    t::lib::Mocks::mock_preference( 'AllowSetAutomaticRenewal', 0 );
+    $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron->id, auto_renew => Mojo::JSON->true } )
+        ->status_is(400)
+        ->json_is( '/error_code' => 'auto_renew_not_allowed', 'auto_renew requires AllowSetAutomaticRenewal' );
+
+    t::lib::Mocks::mock_preference( 'AllowSetAutomaticRenewal', 1 );
+    $patron->autorenew_checkouts(0)->store;
+    $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron->id, auto_renew => Mojo::JSON->true } )
+        ->status_is(400)
+        ->json_is( '/error_code' => 'patron_opted_out_of_auto_renewal', 'Not for patrons who opted out' );
+    $patron->autorenew_checkouts(1)->store;
+
     $t->post_ok(
         $url => json => {
             item_id    => $item->id, patron_id => $patron->id, due_date => $due_str,
