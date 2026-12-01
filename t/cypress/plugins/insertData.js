@@ -974,7 +974,11 @@ const insertObject = async ({ type, object, baseUrl, authHeader }) => {
             authHeader,
         });
     } else if (type == "checkout") {
-        const { issuer, patron, booking, ...checkout } = object;
+        // POST /checkouts takes the patron, the item and the library: the
+        // other attributes of a sample checkout (dates, renewals, ...) are
+        // set by Koha
+        const { patron_id, item_id, external_id, library_id } = object;
+        const checkout = { patron_id, item_id, external_id, library_id };
 
         let endpoint = "/api/v1/checkouts";
         // Force the checkout - we might need a parameter to control this behaviour later
