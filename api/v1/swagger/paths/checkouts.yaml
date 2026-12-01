@@ -106,6 +106,10 @@
       is due at the decreased date (the `returndate` of the `high_holds`
       confirmation), or at `due_date` if it is earlier. Pass
       `x-koha-override: high_holds` to keep the regular loan period.
+      Likewise, when a booking of another patron starts before the regular
+      due date, the checkout is due at the `due_date` of the
+      `booked_to_another` confirmation, or at `due_date` if it is earlier.
+      The created checkout lists these reductions in `messages`.
     parameters:
       - name: body
         in: body

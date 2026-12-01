@@ -73,7 +73,7 @@ subtest 'checkout_availability() tests' => sub {
 
 subtest 'key mapping tests' => sub {
 
-    plan tests => 53;
+    plan tests => 54;
 
     $schema->storage->txn_begin;
 
@@ -250,9 +250,10 @@ subtest 'key mapping tests' => sub {
     is( $c->{item_lost},              'Lost',      'item_lost' );
     is( $c->{patron_not_same_branch}, 'PATRONLIB', 'patron_not_same_branch' );
     is( $c->{rental_charge},          5,           'rental_charge' );
-    is_deeply( $c->{recalled},              { recall_id  => 5 }, 'recalled carries the recall id' );
-    is_deeply( $c->{booked_early},          { booking_id => 6 }, 'booked_early carries the booking id' );
-    is_deeply( $c->{booked_to_another},     { booking_id => 6 }, 'booked_to_another carries the booking id' );
+    is_deeply( $c->{recalled},     { recall_id  => 5 }, 'recalled carries the recall id' );
+    is_deeply( $c->{booked_early}, { booking_id => 6 }, 'booked_early carries the booking id' );
+    is( $c->{booked_to_another}->{booking_id}, 6, 'booked_to_another carries the booking id' );
+    ok( $c->{booked_to_another}->{due_date}, 'booked_to_another carries the reduced due date' );
     is_deeply( $c->{booked_due_date_clash}, { booking_id => 7 }, 'booked_due_date_clash carries the booking id' );
     is_deeply(
         $c->{high_holds},

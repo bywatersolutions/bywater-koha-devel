@@ -377,12 +377,28 @@ sub add {
             or return;
 
         # The high holds rule decreases the loan period unless overridden
-        # (high_holds is a warning then). It wins over a later requested date
-        my $due_date = $options->{due_date};
-        if ( my $high_holds = $availability->confirmations->{high_holds} ) {
-            my $decreased = dt_from_string( $high_holds->{returndate}, 'rfc3339' );
-            $due_date = $decreased
-                if !$due_date || DateTime->compare( $decreased, $due_date ) < 0;
+        # (high_holds is a warning then), and a booking of another patron
+        # starting before the due date shortens it. They win over a later
+        # requested date, and are reported as due_date_reduced messages
+        my $due_date   = $options->{due_date};
+        my $reductions = [];
+        my $high_holds = $availability->confirmations->{high_holds};
+        my $booked     = $availability->confirmations->{booked_to_another};
+        for my $reduction (
+            ( $high_holds ? { reason => 'high_holds', due_date => $high_holds->{returndate} } : () ),
+            (
+                $booked
+                ? {
+                    reason => 'booked_to_another', due_date => $booked->{due_date}, booking_id => $booked->{booking_id}
+                    }
+                : ()
+            ),
+            )
+        {
+            my $reduced = dt_from_string( $reduction->{due_date}, 'rfc3339' );
+            next if $due_date && DateTime->compare( $reduced, $due_date ) >= 0;
+            $due_date   = $reduced;
+            $reductions = [$reduction];
         }
 
         # An on-site checkout of the patron is switched to a regular one
@@ -421,6 +437,8 @@ sub add {
             );
         }
 
+        $checkout->add_message( { message => 'due_date_reduced', type => 'info', payload => $_ } ) for @{$reductions};
+
         # The query string is left out, as it carries the confirmation token
         $c->res->headers->location( $c->req->url->path->to_string . '/' . $checkout->id );
 
@@ -433,9 +451,23 @@ sub add {
         $c->res->headers->header( 'x-koha-checkout-session' =>
                 $c->_checkout_session_token( $patron, $library_id, [ sort keys %{$confirmed} ] ) );
 
+        my $response = $c->objects->to_api($checkout);
+
+        # What happened while checking out, as for check-ins
+        my $messages = [
+            map {
+                {
+                    message => $_->message,
+                    type    => $_->type,
+                    ( defined $_->payload ? ( payload => $_->payload ) : () ),
+                }
+            } @{ $checkout->object_messages }
+        ];
+        $response->{messages} = $messages if @{$messages};
+
         return $c->render(
             status  => 201,
-            openapi => $c->objects->to_api($checkout),
+            openapi => $response,
         );
     } catch {
         $c->unhandled_exception($_);

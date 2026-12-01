@@ -123,4 +123,20 @@ properties:
       - object
       - "null"
     description: The object representing the linked booking
+  messages:
+    type:
+      - array
+      - "null"
+    description: |
+      Messages about what happened while checking out (only returned by
+      `POST /checkouts`). Each entry has `message` (lower_snake_case
+      identifier), `type` (info/warning/error), and optional `payload`
+      (object with additional context).
+
+      Possible message identifiers:
+
+      * `due_date_reduced` - The due date was reduced (payload: `reason`,
+        `due_date` and, for bookings, `booking_id`). Reasons:
+        `high_holds` (decreaseLoanHighHolds) and `booked_to_another` (a
+        booking of another patron starts before the regular due date)
 additionalProperties: false

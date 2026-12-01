@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 123;
+use Test::More tests => 124;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -36,6 +36,7 @@ use Koha::CirculationRules;
 use Koha::Database;
 use Koha::Holds;
 use Koha::Library::Groups;
+use Koha::Booking;
 use Koha::Recall;
 use Koha::DateUtils qw( dt_from_string output_pref );
 
@@ -989,7 +990,7 @@ subtest 'add() checkout attributes tests' => sub {
 
 subtest 'add() high holds tests' => sub {
 
-    plan tests => 27;
+    plan tests => 33;
 
     $schema->storage->txn_begin;
 
@@ -1095,6 +1096,15 @@ subtest 'add() high holds tests' => sub {
     $t->post_ok( "$url?confirmation=$token" => { 'x-koha-override' => 'high_holds' } => json => $body )
         ->status_is( 201, 'The token still covers the confirmations once high holds is overridden' );
     is( $days_from->( $item->get_from_storage->checkout->date_due ), 21, 'Regular loan period' );
+
+    # The reduction is reported on the checkout
+    $item  = $high_demand_item->();
+    $body  = { item_id => $item->id, patron_id => $patron->id };
+    $token = $t->post_ok( $url => json => $body )->status_is(412)->tx->res->json->{confirmation_token};
+    $t->post_ok( "$url?confirmation=$token" => json => $body )
+        ->status_is(201)
+        ->json_is( '/messages/0/message'        => 'due_date_reduced' )
+        ->json_is( '/messages/0/payload/reason' => 'high_holds', 'The high holds reduction is reported' );
 
     # The token is bound to the requested due date
     $item  = $high_demand_item->();
@@ -1231,6 +1241,78 @@ subtest 'add() checkout session tests' => sub {
     ( $status, $session ) = @{ $checkout->( $patron, undef ) };
     $add_debt->($patron);
     is( $checkout->( $patron, $session )->[0], 201, 'With IssuingInProcess, the debt is not checked in a session' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() booked to another patron tests' => sub {
+
+    plan tests => 10;
+
+    $schema->storage->txn_begin;
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => {
+                maxissueqty => 10,
+                issuelength => 21,
+            },
+        }
+    );
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode => undef,
+            itemtype   => undef,
+            rules      => { bookings_lead_period => 2 },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries', value => { pickup_location => 1 } } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $patron = build_patron();
+    my $item   = $builder->build_sample_item( { library => $library->id, bookable => 1 } );
+
+    # A booking of another patron starting in 10 days, before the regular due date
+    my $start   = dt_from_string()->add( days => 10 )->truncate( to => 'day' );
+    my $booking = Koha::Booking->new(
+        {
+            patron_id         => build_patron()->id,
+            biblio_id         => $item->biblionumber,
+            item_id           => $item->id,
+            pickup_library_id => $library->id,
+            start_date        => $start,
+            end_date          => $start->clone->add( days => 5 ),
+        }
+    )->store;
+
+    my $body    = { item_id => $item->id, patron_id => $patron->id };
+    my $res     = $t->post_ok( $url => json => $body )->status_is(412)->tx->res->json;
+    my $reduced = $start->clone->subtract( days => 2 );
+    is( $res->{confirms}->{booked_to_another}->{booking_id}, $booking->id, 'The booking is reported' );
+    is(
+        t::lib::Dates::compare( $res->{confirms}->{booked_to_another}->{due_date}, $reduced ), 0,
+        'The reduced due date is the booking start minus the lead period'
+    );
+
+    $t->post_ok( "$url?confirmation=" . $res->{confirmation_token} => json => $body )
+        ->status_is(201)
+        ->json_is( '/messages/0/message'            => 'due_date_reduced', 'The reduction is reported' )
+        ->json_is( '/messages/0/payload/reason'     => 'booked_to_another' )
+        ->json_is( '/messages/0/payload/booking_id' => $booking->id );
+    is(
+        t::lib::Dates::compare( $item->get_from_storage->checkout->date_due, $reduced ), 0,
+        'The checkout is due before the booking'
+    );
 
     $schema->storage->txn_rollback;
 };

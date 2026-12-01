@@ -24,6 +24,7 @@ use Try::Tiny    qw( catch try );
 
 use C4::Circulation ();
 use C4::Context;
+use Koha::CirculationRules;
 use Koha::DateUtils qw( dt_from_string output_pref );
 use Koha::Exception;
 use Koha::Exceptions;
@@ -329,7 +330,10 @@ C<< { booking_id } >>.
 
 =item C<booked_to_another> (I<BOOKED_TO_ANOTHER>): confirmation when the
 booking starts before the due date, blocker when the loan falls inside it.
-Payload: C<< { booking_id } >>.
+Payload: C<< { booking_id } >>, plus the reduced C<due_date> (RFC3339) the
+checkout must have when it is a confirmation: the booking start date minus
+the I<bookings_lead_period> circulation rule (see
+L<Koha::REST::V1::Checkouts>).
 
 =item C<booked_due_date_clash> (I<BOOKED_DUE_DATE_CLASH>): confirmation.
 Payload: C<< { booking_id } >> of the next booking.
@@ -744,6 +748,17 @@ sub _map_legacy_results {
             $class->key_from_legacy($legacy_key) => $class->_payload( $legacy_key, $legacy->{confirmation}, $data ) );
     }
 
+    # A booking of another patron starts before the due date: the loan has to
+    # end before it, leaving the lead period, as on the legacy checkout page
+    if ( my $booked = $result->confirmations->{booked_to_another} ) {
+        $booked->{due_date} = output_pref(
+            {
+                dt         => $class->_booking_reduced_due_date( $legacy->{confirmation}->{BOOKED_TO_ANOTHER} ),
+                dateformat => 'rfc3339',
+            }
+        );
+    }
+
     for my $legacy_key ( sort( keys %{ $legacy->{alerts} } ), sort( keys %{ $legacy->{messages} } ) ) {
         my $value = $legacy->{alerts}->{$legacy_key} // $legacy->{messages}->{$legacy_key};
         $result->add_warning(
@@ -859,6 +874,32 @@ sub _warning_payload {
     }
 
     return $value;
+}
+
+=head3 _booking_reduced_due_date
+
+    my $due_date = $class->_booking_reduced_due_date($booking);
+
+Returns the latest due date a checkout can have before the I<$booking> of
+another patron: its start date minus the I<bookings_lead_period>
+circulation rule (1 day if not set), as the legacy checkout page computes
+it.
+
+=cut
+
+sub _booking_reduced_due_date {
+    my ( $class, $booking ) = @_;
+
+    my $rule = Koha::CirculationRules->get_effective_rule(
+        {
+            rule_name  => 'bookings_lead_period',
+            itemtype   => $booking->item ? $booking->item->effective_itemtype : undef,
+            branchcode => '*',
+        }
+    );
+    my $lead_period = $rule ? $rule->rule_value : 1;
+
+    return dt_from_string( $booking->start_date )->subtract( days => $lead_period );
 }
 
 =head3 _overrides_high_holds
