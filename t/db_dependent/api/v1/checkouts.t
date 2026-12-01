@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 124;
+use Test::More tests => 125;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -1313,6 +1313,103 @@ subtest 'add() booked to another patron tests' => sub {
         t::lib::Dates::compare( $item->get_from_storage->checkout->date_due, $reduced ), 0,
         'The checkout is due before the booking'
     );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() remember confirmations tests' => sub {
+
+    plan tests => 9;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'CircConfirmItemParts',      1 );
+    t::lib::Mocks::mock_preference( 'AllowHoldCheckoutOverride', 1 );
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => {
+                maxissueqty      => 10,
+                issuelength      => 7,
+                reservesallowed  => 10,
+                holds_per_record => 10,
+            },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries', value => { pickup_location => 1 } } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $other = build_patron();
+
+    # An item that needs confirmation: accompanying materials
+    my $item_with_materials = sub {
+        return $builder->build_sample_item( { library => $library->id, materials => 'A CD' } );
+    };
+
+    # An item with a pending hold of another patron
+    my $item_on_hold = sub {
+        my $item = $builder->build_sample_item( { library => $library->id } );
+        my $hold_id =
+            AddReserve(
+            { branchcode => $library->id, borrowernumber => $other->id, biblionumber => $item->biblionumber } );
+        return ( $item, $hold_id );
+    };
+
+    # Checks the item out. If $query is passed, the 412 is confirmed with it.
+    # Returns [ status of the first request, session token returned ]
+    my $checkout = sub {
+        my ( $patron, $item, $session, $query ) = @_;
+        my $headers = $session ? { 'x-koha-checkout-session' => $session } : {};
+        my $body    = { item_id => $item->id, patron_id => $patron->id };
+        my $res     = $t->ua->post( $url => $headers => json => $body )->result;
+        my $first   = $res->code;
+        if ( $first == 412 && defined $query ) {
+            my $token = $res->json->{confirmation_token};
+            $res = $t->ua->post( "$url?confirmation=$token$query" => $headers => json => $body )->result;
+        }
+        return [ $first, $res->headers->header('x-koha-checkout-session') ];
+    };
+
+    # Remembered confirmations are not asked again
+    my $patron = build_patron();
+    my ( $status, $session ) =
+        @{ $checkout->( $patron, $item_with_materials->(), undef, '&remember_confirmations=true' ) };
+    is( $status, 412, 'Accompanying materials need confirmation' );
+    is( $checkout->( $patron, $item_with_materials->(), $session )->[0], 201, 'Once remembered, not asked again' );
+    is( $checkout->( $patron, $item_with_materials->() )->[0],           412, 'Outside the session, asked again' );
+
+    # Not remembered unless asked
+    $patron = build_patron();
+    ( $status, $session ) = @{ $checkout->( $patron, $item_with_materials->(), undef, '' ) };
+    is( $checkout->( $patron, $item_with_materials->(), $session )->[0], 412, 'Not remembered unless asked' );
+
+    # The hold action is remembered too
+    $patron = build_patron();
+    my ( $item, $hold_id ) = $item_on_hold->();
+    ( $status, $session ) =
+        @{ $checkout->( $patron, $item, undef, '&hold_action=cancel&remember_confirmations=true' ) };
+    is( Koha::Holds->find($hold_id), undef, 'The hold is cancelled' );
+    ( $item, $hold_id ) = $item_on_hold->();
+    is( $checkout->( $patron, $item, $session )->[0], 201,   'A remembered hold confirmation is not asked again' );
+    is( Koha::Holds->find($hold_id),                  undef, 'The remembered hold action is applied' );
+
+    # Hold confirmations are only remembered with an action
+    $patron = build_patron();
+    ( $item,   $hold_id ) = $item_on_hold->();
+    ( $status, $session ) = @{ $checkout->( $patron, $item, undef, '&remember_confirmations=true' ) };
+    ok( Koha::Holds->find($hold_id), 'The hold is kept' );
+    ( $item, $hold_id ) = $item_on_hold->();
+    is( $checkout->( $patron, $item, $session )->[0], 412, 'Without an action, the hold confirmation is asked again' );
 
     $schema->storage->txn_rollback;
 };

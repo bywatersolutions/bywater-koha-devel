@@ -373,17 +373,18 @@ sub add {
         my $overrides = $availability->legacy_override_params;
 
         # What to do with the hold or recall of another patron the item has
-        my $handling = $c->_hold_and_recall_handling($availability)
+        my $handling = $c->_hold_and_recall_handling( $availability, $session )
             or return;
 
         # The high holds rule decreases the loan period unless overridden
         # (high_holds is a warning then), and a booking of another patron
         # starting before the due date shortens it. They win over a later
         # requested date, and are reported as due_date_reduced messages
-        my $due_date   = $options->{due_date};
-        my $reductions = [];
-        my $high_holds = $availability->confirmations->{high_holds};
-        my $booked     = $availability->confirmations->{booked_to_another};
+        my $due_date      = $options->{due_date};
+        my $reductions    = [];
+        my $confirmed_now = { %{ $availability->confirmations }, %{ $availability->preconfirmed } };
+        my $high_holds    = $confirmed_now->{high_holds};
+        my $booked        = $confirmed_now->{booked_to_another};
         for my $reduction (
             ( $high_holds ? { reason => 'high_holds', due_date => $high_holds->{returndate} } : () ),
             (
@@ -442,14 +443,32 @@ sub add {
         # The query string is left out, as it carries the confirmation token
         $c->res->headers->location( $c->req->url->path->to_string . '/' . $checkout->id );
 
-        # Start or extend the checkout session, remembering what was confirmed
+        # Start or extend the checkout session, remembering what was
+        # confirmed: the debt, or everything if asked to (and then the hold
+        # and recall actions too)
+        my $remember     = $c->param('remember_confirmations') && $c->param('remember_confirmations') ne 'false';
         my $session_keys = { map { $_ => 1 } @{ +CHECKOUT_SESSION_CONFIRMATIONS } };
         my $confirmed    = {
             map  { $_ => 1 } @{ $session ? $session->{confirmed} : [] },
-            grep { $session_keys->{$_} } keys %{ $availability->confirmations }
+            grep { $remember || $session_keys->{$_} } keys %{ $availability->confirmations }
         };
-        $c->res->headers->header( 'x-koha-checkout-session' =>
-                $c->_checkout_session_token( $patron, $library_id, [ sort keys %{$confirmed} ] ) );
+        my $remembered = {
+            map {
+                my $action = $remember ? $c->param("${_}_action") : undef;
+                $_ => $action // ( $session ? $session->{"${_}_action"} : undef )
+            } qw( hold recall )
+        };
+        $c->res->headers->header(
+            'x-koha-checkout-session' => $c->_checkout_session_token(
+                $patron,
+                $library_id,
+                {
+                    confirmed     => [ sort keys %{$confirmed} ],
+                    hold_action   => $remembered->{hold},
+                    recall_action => $remembered->{recall},
+                }
+            )
+        );
 
         my $response = $c->objects->to_api($checkout);
 
@@ -878,8 +897,8 @@ sub _checkout_availability {
             interface       => 'intranet',
             due_date        => $params->{due_date},
             onsite_checkout => $params->{onsite_checkout},
-            in_process      => $session                                                         ? 1 : 0,
-            debt_confirmed  => ( $session && grep { $_ eq 'debt' } @{ $session->{confirmed} } ) ? 1 : 0,
+            in_process      => $session ? 1 : 0,
+            preconfirmed    => $c->_session_preconfirmed($session),
             overrides       => $c->stash('koha.overrides') // {},
         }
     );
@@ -920,7 +939,13 @@ the same patron, by the same user, at the same library returned. An invalid
 or expired token, or one for another patron, user or library, is ignored and
 a new session starts.
 
-Like the legacy checkout page (I<inprocess>, I<debt_confirmed>), the checks
+The session remembers the confirmations already confirmed (always the
+patron's debt, and all of them when I<remember_confirmations> is passed),
+and then the hold and recall actions too. They are not asked again (or are
+applied again) for the rest of the session.
+
+Like the legacy checkout page (I<inprocess>, I<debt_confirmed>, the
+I<patronSessionConfirmation> cookie), the checks
 the legacy page skips after the first checkout are skipped within a session
 (see L<Koha::Item::Availability::Checkout/check>).
 
@@ -941,29 +966,60 @@ sub _checkout_session {
         && ( $claims->{library_id} // '' ) eq $library_id
         && ref $claims->{confirmed} eq 'ARRAY';
 
-    return { confirmed => $claims->{confirmed} };
+    return {
+        confirmed     => $claims->{confirmed},
+        hold_action   => $claims->{hold_action},
+        recall_action => $claims->{recall_action},
+    };
+}
+
+=head3 _session_preconfirmed
+
+    my $keys = $c->_session_preconfirmed($session);
+
+Returns the confirmations the checkout I<$session> already confirmed. Those
+of a hold or a recall only if an action for it was remembered too:
+otherwise, the user has to choose what to do with it.
+
+=cut
+
+sub _session_preconfirmed {
+    my ( $c, $session ) = @_;
+
+    return [] unless $session;
+
+    my $hold_keys = { map { $_ => 1 } @{ Koha::Item::Availability::Checkout->HOLD_KEYS } };
+
+    return [
+        grep { ( !$hold_keys->{$_} || $session->{hold_action} ) && ( $_ ne 'recalled' || $session->{recall_action} ) }
+            @{ $session->{confirmed} } ];
 }
 
 =head3 _checkout_session_token
 
-    my $token = $c->_checkout_session_token( $patron, $library_id, $confirmed );
+    my $token = $c->_checkout_session_token(
+        $patron, $library_id,
+        { confirmed => \@keys, hold_action => $action, recall_action => $action }
+    );
 
 Returns a checkout session token (JWT) for the I<$patron>, the user and the
-library, carrying the I<$confirmed> keys. It expires after
-C<CHECKOUT_SESSION_EXPIRY_SECONDS>.
+library, carrying the I<confirmed> keys and the remembered I<hold_action>
+and I<recall_action>. It expires after C<CHECKOUT_SESSION_EXPIRY_SECONDS>.
 
 =cut
 
 sub _checkout_session_token {
-    my ( $c, $patron, $library_id, $confirmed ) = @_;
+    my ( $c, $patron, $library_id, $remembered ) = @_;
 
     return Koha::Token->new->encode_claims(
         {
-            purpose    => 'checkout_session',
-            patron_id  => $patron->id,
-            user_id    => $c->stash('koha.user')->id,
-            library_id => $library_id,
-            confirmed  => $confirmed,
+            purpose       => 'checkout_session',
+            patron_id     => $patron->id,
+            user_id       => $c->stash('koha.user')->id,
+            library_id    => $library_id,
+            confirmed     => $remembered->{confirmed},
+            hold_action   => $remembered->{hold_action},
+            recall_action => $remembered->{recall_action},
         },
         { expires => time + CHECKOUT_SESSION_EXPIRY_SECONDS }
     );
@@ -1042,7 +1098,7 @@ sub _checkout_options {
 
 =head3 _hold_and_recall_handling
 
-    my $handling = $c->_hold_and_recall_handling($availability)
+    my $handling = $c->_hold_and_recall_handling( $availability, $session )
         or return;
 
 Validates what the request says to do with the hold or the recall of
@@ -1072,9 +1128,10 @@ Renders a 400 and returns nothing if the choice is not valid.
 =cut
 
 sub _hold_and_recall_handling {
-    my ( $c, $availability ) = @_;
+    my ( $c, $availability, $session ) = @_;
 
-    my $involved = { %{ $availability->confirmations }, %{ $availability->forced } };
+    my $involved =
+        { %{ $availability->confirmations }, %{ $availability->forced }, %{ $availability->preconfirmed } };
 
     my ($hold_key) = grep { exists $involved->{$_} } @{ Koha::Item::Availability::Checkout->HOLD_KEYS };
     my $recall_id  = exists $involved->{recalled} ? $involved->{recalled}->{recall_id} : undef;
@@ -1096,6 +1153,11 @@ sub _hold_and_recall_handling {
         my $requested   = $c->param("${kind}_action");
         my $is_involved = $kinds->{$kind}->{involved};
         my $is_waiting  = $kinds->{$kind}->{waiting};
+
+        # The action remembered in the checkout session, if it applies
+        my $remembered = $session ? $session->{"${kind}_action"} : undef;
+        $requested //= $remembered
+            if $remembered && $is_involved && ( $remembered eq 'cancel' || $is_waiting );
 
         my ( $error, $error_code );
         if ( $requested && !$is_involved ) {

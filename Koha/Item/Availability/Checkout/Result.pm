@@ -209,6 +209,20 @@ sub preconfirm {
     return $self;
 }
 
+=head3 preconfirmed
+
+    my $preconfirmed = $result->preconfirmed;
+
+Returns a hashref of the confirmations that were already confirmed (see
+L</preconfirm>), with their payloads.
+
+=cut
+
+sub preconfirmed {
+    my ($self) = @_;
+    return $self->{preconfirmed};
+}
+
 =head3 relax_blocker
 
     $result->relax_blocker( $key );
