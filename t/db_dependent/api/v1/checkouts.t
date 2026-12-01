@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 121;
+use Test::More tests => 122;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -950,6 +950,124 @@ subtest 'add() checkout attributes tests' => sub {
         t::lib::Dates::compare( $item->get_from_storage->checkout->date_due, $due ), 0,
         'An on-site checkout uses the requested due date'
     );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() high holds tests' => sub {
+
+    plan tests => 18;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'SpecifyDueDate',                      1 );
+    t::lib::Mocks::mock_preference( 'decreaseLoanHighHolds',               1 );
+    t::lib::Mocks::mock_preference( 'decreaseLoanHighHoldsDuration',       3 );
+    t::lib::Mocks::mock_preference( 'decreaseLoanHighHoldsValue',          1 );
+    t::lib::Mocks::mock_preference( 'decreaseLoanHighHoldsControl',        'static' );
+    t::lib::Mocks::mock_preference( 'decreaseLoanHighHoldsIgnoreStatuses', '' );
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => {
+                maxissueqty      => 10,
+                issuelength      => 21,
+                reservesallowed  => 99,
+                holds_per_record => 99,
+            },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries', value => { pickup_location => 1 } } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $patron = build_patron();
+
+    # An item with two title level holds of other patrons: high demand
+    my $high_demand_item = sub {
+        my $item = $builder->build_sample_item( { library => $library->id } );
+        for ( 1 .. 2 ) {
+            AddReserve(
+                {
+                    branchcode     => $library->id,
+                    borrowernumber => build_patron()->id,
+                    biblionumber   => $item->biblionumber,
+                }
+            );
+        }
+        return $item;
+    };
+
+    # Checks the item out, confirming what is asked. Returns the checkout
+    my $checkout = sub {
+        my ( $item, $headers, $extra ) = @_;
+        my $body = { item_id => $item->id, patron_id => $patron->id, %{ $extra // {} } };
+        my $res  = $t->ua->post( $url => $headers // {} => json => $body )->result;
+        if ( $res->code == 412 ) {
+            my $token = $res->json->{confirmation_token};
+            $res = $t->ua->post( "$url?confirmation=$token" => $headers // {} => json => $body )->result;
+        }
+        is( $res->code, 201, 'Checked out' );
+        return $item->get_from_storage->checkout;
+    };
+
+    my $today = dt_from_string()->truncate( to => 'day' );
+    my $days_from =
+        sub { return $today->delta_days( dt_from_string( $_[0] )->truncate( to => 'day' ) )->in_units('days') };
+
+    # Not overridden: the loan period is decreased
+    my $item = $high_demand_item->();
+    $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron->id } )
+        ->status_is(412)
+        ->json_has( '/confirms/high_holds', 'High holds needs confirmation' );
+    is( $days_from->( $checkout->($item)->date_due ), 3, 'The decreased due date is applied' );
+
+    # A later requested due date doesn't win over the decreased one
+    $item = $high_demand_item->();
+    my $later = output_pref( { dt => dt_from_string()->add( days => 10 ), dateformat => 'rfc3339' } );
+    is( $days_from->( $checkout->( $item, {}, { due_date => $later } )->date_due ), 3, 'The decreased due date wins' );
+
+    # An earlier requested due date wins
+    $item = $high_demand_item->();
+    my $earlier = output_pref( { dt => dt_from_string()->add( days => 1 ), dateformat => 'rfc3339' } );
+    is( $days_from->( $checkout->( $item, {}, { due_date => $earlier } )->date_due ), 1, 'The earlier due date wins' );
+
+    # Overridden: regular loan period
+    $item = $high_demand_item->();
+    is(
+        $days_from->( $checkout->( $item, { 'x-koha-override' => 'high_holds' } )->date_due ),
+        21, 'x-koha-override: high_holds keeps the regular loan period'
+    );
+
+    $item = $high_demand_item->();
+    is(
+        $days_from->( $checkout->( $item, { 'x-koha-override' => 'any' } )->date_due ),
+        21, 'x-koha-override: any keeps the regular loan period'
+    );
+
+    # Without force_checkout, high_holds is honoured but any is not
+    my $circulator = build_circulator();
+    my $avail_url =
+          "//"
+        . $circulator->userid
+        . ":$password@/api/v1/checkouts/availability?patron_id="
+        . $patron->id
+        . "&item_id="
+        . $high_demand_item->()->id;
+    $t->get_ok( $avail_url => { 'x-koha-override' => 'high_holds' } )
+        ->status_is(200)
+        ->json_has( '/warnings/high_holds', 'high_holds does not require force_checkout' );
+    $t->get_ok( $avail_url => { 'x-koha-override' => 'any' } )
+        ->json_has( '/confirms/high_holds', 'any requires force_checkout for high holds' );
 
     $schema->storage->txn_rollback;
 };

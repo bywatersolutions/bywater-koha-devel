@@ -99,6 +99,11 @@
       kept otherwise); a waiting, in transit or in processing one must be
       cancelled or reverted. The choice is applied atomically with the
       checkout.
+
+      When the high holds rule (decreaseLoanHighHolds) applies, the checkout
+      is due at the decreased date (the `returndate` of the `high_holds`
+      confirmation), or at `due_date` if it is earlier. Pass
+      `x-koha-override: high_holds` to keep the regular loan period.
     parameters:
       - name: body
         in: body
@@ -171,8 +176,13 @@
           Blockers to override, sent as a request header. Honoured only if the
           user has the circulate.force_checkout permission. Overridden blockers
           are reported as warnings and listed in `forced`. `any` overrides all
-          of them. `unknown_barcode`, `no_open_days` and `statistical_patron`
-          cannot be overridden.
+          of them, and the high holds rule. `unknown_barcode`, `no_open_days`
+          and `statistical_patron` cannot be overridden.
+
+          `high_holds` overrides the high holds rule (decreaseLoanHighHolds):
+          the loan period is not decreased, and `high_holds` is reported as a
+          warning instead of a confirmation. It doesn't require the
+          circulate.force_checkout permission.
         type: array
         items:
           type: string
@@ -186,6 +196,7 @@
             - debt_guarantors
             - debt_linked_accounts
             - gone_no_address
+            - high_holds
             - item_not_same_branch
             - item_restricted
             - no_more_renewals
@@ -688,8 +699,13 @@
           Blockers to override, sent as a request header. Honoured only if the
           user has the circulate.force_checkout permission. Overridden blockers
           are reported as warnings and listed in `forced`. `any` overrides all
-          of them. `unknown_barcode`, `no_open_days` and `statistical_patron`
-          cannot be overridden.
+          of them, and the high holds rule. `unknown_barcode`, `no_open_days`
+          and `statistical_patron` cannot be overridden.
+
+          `high_holds` overrides the high holds rule (decreaseLoanHighHolds):
+          the loan period is not decreased, and `high_holds` is reported as a
+          warning instead of a confirmation. It doesn't require the
+          circulate.force_checkout permission.
         type: array
         items:
           type: string
@@ -703,6 +719,7 @@
             - debt_guarantors
             - debt_linked_accounts
             - gone_no_address
+            - high_holds
             - item_not_same_branch
             - item_restricted
             - no_more_renewals

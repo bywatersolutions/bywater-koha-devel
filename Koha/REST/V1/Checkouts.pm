@@ -25,6 +25,8 @@ use C4::Circulation qw( AddIssue AddRenewal CanBookBeRenewed );
 use Koha::Checkouts;
 use Koha::Database;
 use Koha::DateUtils qw( dt_from_string );
+
+use DateTime;
 use Koha::Item::Availability::Checkout;
 use Koha::Items;
 use Koha::Libraries;
@@ -322,6 +324,15 @@ sub add {
         my $handling = $c->_hold_and_recall_handling($availability)
             or return;
 
+        # The high holds rule decreases the loan period unless overridden
+        # (high_holds is a warning then). It wins over a later requested date
+        my $due_date = $options->{due_date};
+        if ( my $high_holds = $availability->confirmations->{high_holds} ) {
+            my $decreased = dt_from_string( $high_holds->{returndate}, 'rfc3339' );
+            $due_date = $decreased
+                if !$due_date || DateTime->compare( $decreased, $due_date ) < 0;
+        }
+
         # An on-site checkout of the patron is switched to a regular one
         # (SwitchOnSiteCheckouts), instead of being renewed
         my $switch_onsite_checkout = exists $availability->warnings->{onsite_checkout_will_be_switched} ? 1 : 0;
@@ -335,7 +346,7 @@ sub add {
                 return AddIssue(
                     $patron,
                     $item->barcode,
-                    $options->{due_date},
+                    $due_date,
                     $handling->{hold_action},
                     undef, undef,
                     {

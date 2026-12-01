@@ -144,6 +144,14 @@ parameter of F<circ/circulation.pl>, and follows the I<overrides> parameter
 of the hold availability classes. Confirmations are not affected, they
 still need to be confirmed.
 
+=item 5. B<high_holds>: the high holds rule (I<decreaseLoanHighHolds>) is
+overridden, reporting C<high_holds> as a warning instead of a confirmation
+(the loan period is not decreased), when I<override_high_holds> is passed,
+when I<overrides> has C<high_holds>, or when it has C<any> and the user has
+the I<force_checkout> permission. Like the I<Don't decrease checkout length
+based on holds> checkbox of the legacy checkout page, C<high_holds> does not
+require I<force_checkout>.
+
 =back
 
 =head2 Public interface (I<interface> = C<opac>)
@@ -567,7 +575,8 @@ I<IssuingInProcess>), debts are not checked.
 
 =item I<overrides>: hashref of blocker keys to override, or C<< { any => 1 } >>
 for all of them. Only honoured if the I<user> has the I<force_checkout>
-permission (see L</RULES>).
+permission (see L</RULES>). It can also carry C<high_holds>, which overrides
+the high holds rule and doesn't require I<force_checkout>.
 
 =back
 
@@ -593,6 +602,10 @@ sub check {
     my $user = $params->{user} // ( $interface eq 'opac' ? $patron : undef );
 
     my $onsite_checkout = $params->{onsite_checkout} ? 1 : 0;
+
+    my $overrides           = $params->{overrides} // {};
+    my $override_high_holds = $params->{override_high_holds}
+        || ( $interface eq 'intranet' && $class->_overrides_high_holds( $overrides, $user ) );
 
     my $due_date = $params->{due_date};
     $due_date = dt_from_string($due_date)
@@ -626,7 +639,7 @@ sub check {
             {
                 item                => $item,
                 onsite_checkout     => $onsite_checkout,
-                override_high_holds => $params->{override_high_holds} ? 1 : 0,
+                override_high_holds => $override_high_holds ? 1 : 0,
             }
         );
     } catch {
@@ -838,6 +851,28 @@ sub _warning_payload {
     }
 
     return $value;
+}
+
+=head3 _overrides_high_holds
+
+    my $override = $class->_overrides_high_holds( $overrides, $user );
+
+Returns true if the I<overrides> override the high holds rule: they have
+C<high_holds>, or C<any> and the I<user> has the I<force_checkout>
+permission (see L</RULES>).
+
+=cut
+
+sub _overrides_high_holds {
+    my ( $class, $overrides, $user ) = @_;
+
+    return 1 if $overrides->{high_holds};
+    return 1
+        if $overrides->{any}
+        && $user
+        && $user->has_permission( { circulate => 'force_checkout' } );
+
+    return 0;
 }
 
 =head3 _high_holds_payload
