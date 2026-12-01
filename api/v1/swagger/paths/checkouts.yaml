@@ -155,6 +155,18 @@
           patron's own debt with IssuingInProcess, or once confirmed) are
           not repeated. Invalid or expired tokens are ignored.
         type: string
+      - name: x-koha-embed
+        in: header
+        required: false
+        description: |
+          Embed list sent as a request header. `recall` adds the recall to the
+          payload of the `recalled` confirmation
+        type: array
+        items:
+          type: string
+          enum:
+            - recall
+        collectionFormat: csv
       - name: hold_action
         in: query
         description: |
@@ -722,6 +734,18 @@
           patron's own debt with IssuingInProcess, or once confirmed) are
           not repeated. Invalid or expired tokens are ignored.
         type: string
+      - name: x-koha-embed
+        in: header
+        required: false
+        description: |
+          Embed list sent as a request header. `recall` adds the recall to the
+          payload of the `recalled` confirmation
+        type: array
+        items:
+          type: string
+          enum:
+            - recall
+        collectionFormat: csv
       - name: x-koha-override
         in: header
         required: false

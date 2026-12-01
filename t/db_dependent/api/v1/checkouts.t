@@ -651,7 +651,7 @@ subtest 'add() tests' => sub {
 
 subtest 'add() hold and recall handling tests' => sub {
 
-    plan tests => 28;
+    plan tests => 34;
 
     $schema->storage->txn_begin;
 
@@ -822,8 +822,17 @@ subtest 'add() hold and recall handling tests' => sub {
 
     # Waiting recall of another patron
     $item = $new_item->();
-    $recall_on->( $item, 'waiting' );
+    my $waiting_recall = $recall_on->( $item, 'waiting' );
     is_deeply( $checkout->($item), [ 400, 'recall_handling_required' ], 'Waiting recall, no choice: rejected' );
+
+    # The recall can be embedded, so clients know whether it is waiting
+    $t->get_ok(
+        "$url/availability?patron_id=" . $patron->id . "&item_id=" . $item->id => { 'x-koha-embed' => 'recall' } )
+        ->status_is(200)
+        ->json_is( '/confirms/recalled/recall/status' => 'waiting', 'The recall is embedded in the availability' );
+    $t->post_ok( $url => { 'x-koha-embed' => 'recall' } => json => { item_id => $item->id, patron_id => $patron->id } )
+        ->status_is(412)
+        ->json_is( '/confirms/recalled/recall/recall_id' => $waiting_recall->id, 'And in the 412 of the checkout' );
 
     is_deeply(
         $checkout->( $item, { recall_action => 'keep' } ), [ 400, undef ],

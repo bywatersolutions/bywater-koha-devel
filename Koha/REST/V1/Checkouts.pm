@@ -230,7 +230,7 @@ sub get_availability {
 
         return $c->render(
             status  => 200,
-            openapi => $availability->to_api,
+            openapi => $c->_availability_to_api( $availability, $c->stash('koha.embed') // {} ),
         );
     } catch {
         $c->unhandled_exception($_);
@@ -250,6 +250,10 @@ sub add {
     my $item_id   = $body->{item_id};
     my $patron_id = $body->{patron_id};
     my $barcode   = $body->{external_id};
+
+    # The recall embed applies to the availability (412), not to the checkout
+    my $embed        = $c->stash('koha.embed') // {};
+    my $embed_recall = delete $embed->{recall};
 
     return try {
 
@@ -337,7 +341,7 @@ sub add {
                     openapi => {
                         error      => 'Confirmation required',
                         error_code => 'confirmation_required',
-                        %{ $availability->to_api },
+                        %{ $c->_availability_to_api( $availability, { recall => $embed_recall } ) },
                     }
                 );
             }
@@ -824,6 +828,30 @@ sub _checkout_availability {
             overrides       => $c->stash('koha.overrides') // {},
         }
     );
+}
+
+=head3 _availability_to_api
+
+    my $api = $c->_availability_to_api( $availability, $embed );
+
+Returns the API representation of the checkout I<$availability>, with the
+requested embeds: I<recall> adds the recall to the C<recalled> confirmation
+payload, so clients know its status (e.g. whether it can be reverted).
+
+=cut
+
+sub _availability_to_api {
+    my ( $c, $availability, $embed ) = @_;
+
+    my $api = $availability->to_api;
+
+    my $recalled = $api->{confirms}->{recalled};
+    if ( $embed->{recall} && ref $recalled eq 'HASH' ) {
+        my $recall = Koha::Recalls->find( $recalled->{recall_id} );
+        $api->{confirms}->{recalled} = { %{$recalled}, recall => $recall ? $recall->to_api : undef };
+    }
+
+    return $api;
 }
 
 =head3 _checkout_session
