@@ -303,11 +303,20 @@ export function checkoutMessage(
         case "booked_early":
             return {
                 text: $__(
-                    "Patron has this item booked for checkout on a later date."
+                    "Patron has this item booked for checkout on a later date. Allow early collection?"
                 ),
             };
         case "booked_to_another":
-            return { text: $__("The item is booked for another patron.") };
+            return {
+                text: p?.due_date
+                    ? sub(
+                          $__(
+                              "The item is booked for another patron. The due date will be reduced to %s."
+                          ),
+                          formatDate(p.due_date)
+                      )
+                    : $__("The item is booked for another patron."),
+            };
         case "booked_due_date_clash":
             return {
                 text: $__(

@@ -24,8 +24,10 @@
             :processing="processing"
             :library-name="store.libraryName"
             :patron="store.patron"
+            :can-checkout-onsite="canCheckoutOnsite"
             @confirm="onConfirm"
             @override="onOverride"
+            @onsite="onOnsite"
             @dismiss="onDismiss"
         />
 
@@ -63,6 +65,16 @@ export default {
         // pending one before scanning the next barcode
         const isInputBlocked = computed(
             () => processing.value || !!pendingEntry.value
+        );
+
+        // With OnSiteCheckoutsForce, a blocked checkout can still be an
+        // on-site checkout, as on the legacy page
+        const canCheckoutOnsite = computed(
+            () =>
+                !!policy.value.onsite_checkouts &&
+                !!policy.value.onsite_checkouts_force &&
+                pendingEntry.value?._status === "blocked" &&
+                !pendingEntry.value?._settings?.onsite_checkout
         );
 
         watch(isInputBlocked, blocked => {
@@ -110,6 +122,11 @@ export default {
             playAudioAlert();
         }
 
+        async function onOnsite(entry) {
+            await store.checkoutOnsite(entry);
+            playAudioAlert();
+        }
+
         function onDismiss(entry) {
             store.dismiss(entry);
         }
@@ -123,9 +140,11 @@ export default {
             policy,
             barcodeInputRef,
             isInputBlocked,
+            canCheckoutOnsite,
             onBarcodeScan,
             onConfirm,
             onOverride,
+            onOnsite,
             onDismiss,
         };
     },

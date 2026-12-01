@@ -35,11 +35,14 @@ export class CheckoutAPIClient {
                     overrides,
                     hold_action,
                     recall_action,
+                    remember_confirmations,
                     session,
                 } = {}
             ) => {
                 const query = new URLSearchParams();
                 if (confirmation) query.set("confirmation", confirmation);
+                if (remember_confirmations)
+                    query.set("remember_confirmations", "true");
                 if (hold_action) query.set("hold_action", hold_action);
                 if (recall_action) query.set("recall_action", recall_action);
                 const qs = query.toString();

@@ -156,6 +156,8 @@ export const useCheckoutStore = defineStore("checkout", () => {
             // What to do with the hold or recall of another patron
             _hold_action: null,
             _recall_action: null,
+            // Remember the confirmations for the next checkouts of the patron
+            _remember: false,
         };
         checkouts.value.unshift(entry);
         return _attempt(checkouts.value[0]);
@@ -185,7 +187,21 @@ export const useCheckoutStore = defineStore("checkout", () => {
     function _applyChoices(entry, choices) {
         entry._hold_action = choices.hold_action || null;
         entry._recall_action = choices.recall_action || null;
+        entry._remember = !!choices.remember;
         if (choices.keep_loan_length) entry._settings.keep_loan_length = true;
+        // A new due date, when the requested one is not valid
+        if (choices.due_date) entry._settings.due_date = choices.due_date;
+    }
+
+    /**
+     * Check a blocked item out on-site instead (OnSiteCheckoutsForce): the
+     * blockers of on-site checkouts are relaxed.
+     */
+    function checkoutOnsite(entry) {
+        entry._settings.onsite_checkout = true;
+        entry._overrides = [];
+        entry._blockers = {};
+        return _attempt(entry);
     }
 
     /**
@@ -222,6 +238,7 @@ export const useCheckoutStore = defineStore("checkout", () => {
                     overrides,
                     hold_action: entry._hold_action,
                     recall_action: entry._recall_action,
+                    remember_confirmations: entry._remember,
                     session: sessionToken.value,
                 });
             if (session) sessionToken.value = session;
@@ -359,6 +376,7 @@ export const useCheckoutStore = defineStore("checkout", () => {
         checkout,
         confirm,
         override,
+        checkoutOnsite,
         dismiss,
     };
 });

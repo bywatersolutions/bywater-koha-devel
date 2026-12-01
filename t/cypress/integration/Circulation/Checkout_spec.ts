@@ -72,6 +72,24 @@ function createCheckout() {
     });
 }
 
+// Sets system preferences through the API (so caches are cleared), and
+// restores them after the test
+let restorePrefs = {};
+function setPrefs(prefs) {
+    const variables = Object.keys(prefs);
+    dbQuery(
+        `SELECT variable, value FROM systempreferences WHERE variable IN (${variables.map(() => "?").join(",")})`,
+        variables
+    ).then(rows => {
+        for (const { variable, value } of rows) {
+            if (!(variable in restorePrefs)) restorePrefs[variable] = value;
+        }
+    });
+    for (const [variable, value] of Object.entries(prefs)) {
+        cy.set_syspref(variable, value);
+    }
+}
+
 function visitCheckout(patron) {
     cy.visit(
         `/cgi-bin/koha/circ/checkout.pl?borrowernumber=${patron.patron_id}`
@@ -106,6 +124,12 @@ describe("Circulation - Check out", () => {
     });
 
     afterEach(() => {
+        cy.then(() => {
+            for (const [variable, value] of Object.entries(restorePrefs)) {
+                cy.set_syspref(variable, value);
+            }
+            restorePrefs = {};
+        });
         cy.then(() => {
             for (const { sql, values } of cleanupQueries) {
                 dbQuery(sql, values);
@@ -253,32 +277,15 @@ describe("Circulation - Check out", () => {
     });
 
     it("checks out with the checkout settings, within a checkout session", () => {
-        // The settings shown depend on the module policy (system preferences)
-        const prefs = {
-            OnSiteCheckouts: "1",
-            OnSiteCheckoutAutoCheck: "0",
-        };
-        const original = {};
         createPatron().then(patron => {
             createItem().then(({ item: first }) => {
                 createItem().then(({ item: second }) => {
+                    // The settings shown depend on the module policy
                     visitCheckout(patron);
-                    dbQuery(
-                        "SELECT variable, value FROM systempreferences WHERE variable IN (?, ?)",
-                        Object.keys(prefs)
-                    ).then(rows => {
-                        for (const { variable, value } of rows) {
-                            original[variable] = value;
-                            // In case the test fails before restoring them
-                            cleanupQueryLater(
-                                "UPDATE systempreferences SET value=? WHERE variable=?",
-                                [value, variable]
-                            );
-                        }
+                    setPrefs({
+                        OnSiteCheckouts: "1",
+                        OnSiteCheckoutAutoCheck: "0",
                     });
-                    for (const [variable, value] of Object.entries(prefs)) {
-                        cy.set_syspref(variable, value);
-                    }
                     visitCheckout(patron);
 
                     cy.get("#checkout-onsite").should("not.be.checked").check();
@@ -310,12 +317,6 @@ describe("Circulation - Check out", () => {
                     checkedOutTo(second).should("eq", patron.patron_id);
                 });
             });
-        });
-        // Restore the preferences through the API, so caches are cleared
-        cy.then(() => {
-            for (const [variable, value] of Object.entries(original)) {
-                cy.set_syspref(variable, value);
-            }
         });
     });
 
@@ -359,6 +360,97 @@ describe("Circulation - Check out", () => {
                         expect(rows[0].found).to.eq(null);
                     });
                 });
+            });
+        });
+    });
+
+    it("remembers the confirmations for the patron", () => {
+        createPatron().then(patron => {
+            createCheckout().then(({ item: first }) => {
+                createCheckout().then(({ item: second }) => {
+                    visitCheckout(patron);
+                    checkout(first.external_id)
+                        .its("response.statusCode")
+                        .should("eq", 412);
+
+                    cy.get("#checkout-remember-confirmations").check();
+                    cy.get("#checkout-app .modal button.approve").click();
+                    cy.wait("@checkout").then(({ request, response }) => {
+                        expect(request.url).to.contain(
+                            "remember_confirmations=true"
+                        );
+                        expect(response.statusCode).to.eq(201);
+                    });
+
+                    // Checked out to another patron too: not asked again
+                    checkout(second.external_id)
+                        .its("response.statusCode")
+                        .should("eq", 201);
+                    checkoutModal().should("not.exist");
+                    checkedOutTo(second).should("eq", patron.patron_id);
+                });
+            });
+        });
+    });
+
+    it("offers an on-site checkout when blocked, with OnSiteCheckoutsForce", () => {
+        createPatron().then(patron => {
+            createItem().then(({ item }) => {
+                // The patron can't check out
+                dbQuery(
+                    "UPDATE borrowers SET dateexpiry=DATE_SUB(CURDATE(), INTERVAL 1 DAY) WHERE borrowernumber=?",
+                    [patron.patron_id]
+                );
+                visitCheckout(patron);
+                setPrefs({
+                    OnSiteCheckouts: "1",
+                    OnSiteCheckoutsForce: "1",
+                });
+                visitCheckout(patron);
+
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 403);
+                checkoutModal().should("contain", "Cannot check out");
+
+                cy.get("#checkout-app .modal button.checkout-onsite").click();
+                cy.wait("@checkout").then(({ request, response }) => {
+                    expect(request.body.onsite_checkout).to.eq(true);
+                    expect(response.statusCode).to.eq(201);
+                });
+                checkedOutTo(item).should("eq", patron.patron_id);
+                cy.get("#checkouts-session-table tbody tr")
+                    .first()
+                    .should("contain", "On-site checkout");
+            });
+        });
+    });
+
+    it("offers to renew an item already checked out to the patron", () => {
+        createPatron().then(patron => {
+            createItem().then(({ item }) => {
+                visitCheckout(patron);
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 201);
+
+                checkout(item.external_id)
+                    .its("response.statusCode")
+                    .should("eq", 412);
+                checkoutModal()
+                    .should("contain", "Renew?")
+                    .and("contain", "Yes, renew (Y)")
+                    .and("contain", "No, don't renew (N)")
+                    .and("not.contain", "Remember for the session");
+
+                cy.get("#checkout-app .modal button.approve").click();
+                cy.wait("@checkout")
+                    .its("response.statusCode")
+                    .should("eq", 201);
+                dbQuery(
+                    "SELECT renewals_count FROM issues WHERE itemnumber=?",
+                    [item.item_id]
+                ).then(rows => expect(rows[0].renewals_count).to.eq(1));
             });
         });
     });

@@ -72,6 +72,20 @@
                             {{ $__("Overridden:") }}
                             {{ forcedText(entry) }}
                         </div>
+                        <div
+                            v-if="entry.checkout?.onsite_checkout"
+                            class="checkout-onsite"
+                        >
+                            {{ $__("On-site checkout") }}
+                        </div>
+                        <div
+                            v-for="(message, i) in checkoutMessagesOf(entry)"
+                            :key="i"
+                            class="checkout-message"
+                        >
+                            <i class="fa fa-info-circle"></i>
+                            {{ message }}
+                        </div>
                     </td>
                 </tr>
             </tbody>
@@ -80,6 +94,7 @@
 </template>
 
 <script>
+import { $__ } from "@koha-vue/i18n";
 import { checkoutMessages } from "./checkout-messages.js";
 
 function formatDateTime(value) {
@@ -140,10 +155,30 @@ export default {
                 .join(" ");
         }
 
+        // What happened while checking out (messages of the checkout)
+        function checkoutMessagesOf(entry) {
+            return (entry.checkout?.messages || [])
+                .map(message => {
+                    if (message.message !== "due_date_reduced") return null;
+                    const reason = message.payload?.reason;
+                    if (reason === "high_holds")
+                        return $__(
+                            "Due date reduced: the item is in high demand."
+                        );
+                    if (reason === "booked_to_another")
+                        return $__(
+                            "Due date reduced: the item is booked for another patron."
+                        );
+                    return $__("Due date reduced.");
+                })
+                .filter(Boolean);
+        }
+
         return {
             biblio,
             rowClass,
             forcedText,
+            checkoutMessagesOf,
             formatDateTime,
         };
     },

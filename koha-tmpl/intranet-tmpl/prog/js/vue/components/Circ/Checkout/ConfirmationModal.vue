@@ -154,6 +154,18 @@
                         </template>
                     </div>
 
+                    <p v-if="invalidDate" class="checkout-due-date">
+                        <label for="checkout-confirm-due-date">{{
+                            $__("Due date")
+                        }}</label>
+                        <FlatPickrWrapper
+                            id="checkout-confirm-due-date"
+                            v-model="dueDate"
+                            :config="dueDateConfig"
+                            data-flatpickr-enable-time="true"
+                        />
+                    </p>
+
                     <p v-if="highHolds" class="circ-override-high-holds">
                         <input
                             id="checkout-keep-loan-length-confirm"
@@ -165,13 +177,37 @@
                         }}</label>
                     </p>
 
-                    <p v-if="isBlocked && !canOverride">
+                    <p v-if="isBlocked && !canOverride && !canCheckoutOnsite">
                         {{ $__("The item cannot be checked out.") }}
+                    </p>
+
+                    <p
+                        v-if="!isBlocked && !renewIssue"
+                        class="checkout-remember"
+                    >
+                        <input
+                            id="checkout-remember-confirmations"
+                            v-model="remember"
+                            type="checkbox"
+                        />
+                        <label for="checkout-remember-confirmations">{{
+                            $__("Remember for the session for this patron")
+                        }}</label>
                     </p>
                 </div>
 
                 <div class="modal-footer">
                     <template v-if="isBlocked">
+                        <button
+                            v-if="canCheckoutOnsite"
+                            type="button"
+                            class="btn btn-default approve checkout-onsite"
+                            :disabled="processing"
+                            @click="$emit('onsite', entry)"
+                        >
+                            <i class="fa fa-check"></i>
+                            {{ $__("Check out on-site") }}
+                        </button>
                         <button
                             v-if="canOverride"
                             ref="primaryButton"
@@ -192,7 +228,7 @@
                         >
                             <i class="fa fa-times"></i>
                             {{
-                                canOverride
+                                canOverride || canCheckoutOnsite
                                     ? $__("Don't check out")
                                     : $__("Continue")
                             }}
@@ -207,7 +243,11 @@
                             @click="$emit('confirm', entry, choices())"
                         >
                             <i class="fa fa-check"></i>
-                            {{ $__("Yes, check out (Y)") }}
+                            {{
+                                renewIssue
+                                    ? $__("Yes, renew (Y)")
+                                    : $__("Yes, check out (Y)")
+                            }}
                         </button>
                         <button
                             ref="dismissButton"
@@ -217,7 +257,11 @@
                             @click="$emit('dismiss', entry)"
                         >
                             <i class="fa fa-times"></i>
-                            {{ $__("No, don't check out (N)") }}
+                            {{
+                                renewIssue
+                                    ? $__("No, don't renew (N)")
+                                    : $__("No, don't check out (N)")
+                            }}
                         </button>
                     </template>
                 </div>
@@ -231,8 +275,10 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { $__ } from "@koha-vue/i18n";
 import { checkoutMessages } from "./checkout-messages.js";
+import FlatPickrWrapper from "../../FlatPickrWrapper.vue";
 
 export default {
+    components: { FlatPickrWrapper },
     props: {
         entry: {
             type: Object,
@@ -254,8 +300,13 @@ export default {
             type: Function,
             default: () => null,
         },
+        // A blocked checkout can be an on-site checkout instead
+        canCheckoutOnsite: {
+            type: Boolean,
+            default: false,
+        },
     },
-    emits: ["confirm", "override", "dismiss"],
+    emits: ["confirm", "override", "onsite", "dismiss"],
     setup(props, { emit }) {
         const primaryButton = ref(null);
         const dismissButton = ref(null);
@@ -316,9 +367,29 @@ export default {
             () => !isBlocked.value && "high_holds" in answered.value
         );
 
+        // The item is checked out to this patron: confirming renews it
+        const renewIssue = computed(
+            () => !isBlocked.value && "renew_issue" in answered.value
+        );
+
+        // The requested due date is in the past: it can be changed here
+        const invalidDate = computed(
+            () => !isBlocked.value && "invalid_date" in answered.value
+        );
+        const dueDateConfig = {
+            enableTime: true,
+            dateFormat: "Y-m-d\\TH:i:S",
+            altFormat:
+                (window.flatpickr_dateformat_string || "Y-m-d") +
+                ", " +
+                (window.flatpickr_timeformat_string || "H:i"),
+        };
+
         const holdAction = ref(null);
         const recallAction = ref(null);
         const keepLoanLength = ref(false);
+        const remember = ref(false);
+        const dueDate = ref("");
 
         // Legacy defaults: waiting ones are reverted, pending ones are kept
         watch(
@@ -330,6 +401,8 @@ export default {
                         : null;
                 recallAction.value = recallWaiting.value ? "revert" : null;
                 keepLoanLength.value = false;
+                remember.value = false;
+                dueDate.value = props.entry?._settings?.due_date || "";
             },
             { immediate: true }
         );
@@ -339,6 +412,12 @@ export default {
                 hold_action: holdAction.value,
                 recall_action: recallAction.value,
                 keep_loan_length: keepLoanLength.value,
+                remember: remember.value,
+                due_date:
+                    invalidDate.value &&
+                    dueDate.value !== props.entry?._settings?.due_date
+                        ? dueDate.value
+                        : null,
             };
         }
 
@@ -406,6 +485,11 @@ export default {
             holdAction,
             recallAction,
             keepLoanLength,
+            remember,
+            renewIssue,
+            invalidDate,
+            dueDate,
+            dueDateConfig,
             choices,
         };
     },
