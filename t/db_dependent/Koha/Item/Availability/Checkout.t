@@ -19,7 +19,7 @@
 
 use Modern::Perl;
 
-use Test::More tests => 18;
+use Test::More tests => 19;
 use Test::NoWarnings;
 use Test::Exception;
 use Test::MockModule;
@@ -846,6 +846,26 @@ subtest 'promote_confirmation() and relax_blocker() tests' => sub {
     ok( !exists $result->blockers->{withdrawn}, 'No longer a blocker' );
     is( $result->warnings->{withdrawn}, 1, 'Now a warning' );
     is( $result->forced->{withdrawn},   1, 'Recorded as forced' );
+};
+
+subtest 'preconfirm() tests' => sub {
+
+    plan tests => 5;
+
+    my $result = Koha::Item::Availability::Checkout::Result->new;
+    $result->add_confirmation( debt => 10 );
+
+    $result->preconfirm('debt');
+    ok( !exists $result->confirmations->{debt}, 'No longer a confirmation' );
+    ok( !$result->needs_confirmation,           'Nothing to confirm' );
+    is( $result->warnings->{debt}, 10, 'Now a warning, with its payload' );
+    is_deeply(
+        $result->legacy_override_params->{confirmations}, ['DEBT'],
+        'Still passed to AddIssue as a confirmation'
+    );
+
+    $result->preconfirm('nothing');
+    ok( !exists $result->warnings->{nothing}, 'Preconfirming a missing key is a no-op' );
 };
 
 subtest 'overrides tests' => sub {

@@ -144,6 +144,17 @@
           required:
             - patron_id
           additionalProperties: false
+      - name: x-koha-checkout-session
+        in: header
+        required: false
+        description: |
+          Checkout session token, as returned by a previous checkout for the
+          same patron, by the same user, at the same library. Within a
+          session, the debt checks the legacy checkout page skips after the
+          first checkout (guarantees, guarantors and linked accounts; the
+          patron's own debt with IssuingInProcess, or once confirmed) are
+          not repeated. Invalid or expired tokens are ignored.
+        type: string
       - name: hold_action
         in: query
         description: |
@@ -225,6 +236,12 @@
     responses:
       "201":
         description: Created checkout
+        headers:
+          x-koha-checkout-session:
+            type: string
+            description: |
+              Checkout session token for the next checkouts to the same
+              patron. Expires after 30 minutes without checkouts
         schema:
           $ref: "../swagger.yaml#/definitions/checkout"
       "400":
@@ -694,6 +711,17 @@
         description: The checkout would be an on-site checkout. Requires OnSiteCheckouts
         required: false
         type: boolean
+      - name: x-koha-checkout-session
+        in: header
+        required: false
+        description: |
+          Checkout session token, as returned by a previous checkout for the
+          same patron, by the same user, at the same library. Within a
+          session, the debt checks the legacy checkout page skips after the
+          first checkout (guarantees, guarantors and linked accounts; the
+          patron's own debt with IssuingInProcess, or once confirmed) are
+          not repeated. Invalid or expired tokens are ignored.
+        type: string
       - name: x-koha-override
         in: header
         required: false

@@ -42,6 +42,27 @@ use Try::Tiny    qw( catch try );
 
 Koha::REST::V1::Checkout
 
+=head1 CONSTANTS
+
+=head2 CHECKOUT_SESSION_EXPIRY_SECONDS
+
+Idle time after which a checkout session ends (see L</_checkout_session>).
+Every checkout returns a new token, so the session lasts while checkouts
+keep happening.
+
+=cut
+
+use constant CHECKOUT_SESSION_EXPIRY_SECONDS => 1800;    # 30 minutes
+
+=head2 CHECKOUT_SESSION_CONFIRMATIONS
+
+Confirmations that, once confirmed in a checkout session, are not asked
+again for the rest of it.
+
+=cut
+
+use constant CHECKOUT_SESSION_CONFIRMATIONS => [qw( debt )];
+
 =head1 API
 
 =head2 Methods
@@ -203,6 +224,7 @@ sub get_availability {
                 library         => $library_id,
                 due_date        => $options->{due_date},
                 onsite_checkout => $options->{onsite_checkout},
+                session         => scalar $c->_checkout_session( $patron, $library_id ),
             }
         );
 
@@ -281,6 +303,8 @@ sub add {
             }
         ) or return;
 
+        my $session = $c->_checkout_session( $patron, $library_id );
+
         my $availability = $c->_checkout_availability(
             {
                 item            => $item,
@@ -288,6 +312,7 @@ sub add {
                 library         => $library_id,
                 due_date        => $options->{due_date},
                 onsite_checkout => $options->{onsite_checkout},
+                session         => $session,
             }
         );
 
@@ -371,6 +396,15 @@ sub add {
 
         # The query string is left out, as it carries the confirmation token
         $c->res->headers->location( $c->req->url->path->to_string . '/' . $checkout->id );
+
+        # Start or extend the checkout session, remembering what was confirmed
+        my $session_keys = { map { $_ => 1 } @{ +CHECKOUT_SESSION_CONFIRMATIONS } };
+        my $confirmed    = {
+            map  { $_ => 1 } @{ $session ? $session->{confirmed} : [] },
+            grep { $session_keys->{$_} } keys %{ $availability->confirmations }
+        };
+        $c->res->headers->header( 'x-koha-checkout-session' =>
+                $c->_checkout_session_token( $patron, $library_id, [ sort keys %{$confirmed} ] ) );
 
         return $c->render(
             status  => 201,
@@ -775,6 +809,8 @@ with the overrides passed in the I<x-koha-override> header.
 sub _checkout_availability {
     my ( $c, $params ) = @_;
 
+    my $session = $params->{session};
+
     return $params->{item}->checkout_availability(
         {
             patron          => $params->{patron},
@@ -783,8 +819,70 @@ sub _checkout_availability {
             interface       => 'intranet',
             due_date        => $params->{due_date},
             onsite_checkout => $params->{onsite_checkout},
+            in_process      => $session                                                         ? 1 : 0,
+            debt_confirmed  => ( $session && grep { $_ eq 'debt' } @{ $session->{confirmed} } ) ? 1 : 0,
             overrides       => $c->stash('koha.overrides') // {},
         }
+    );
+}
+
+=head3 _checkout_session
+
+    my $session = $c->_checkout_session( $patron, $library_id );
+
+Returns the checkout session the request belongs to, as a hashref with the
+I<confirmed> keys, or undef. The session is passed as the
+I<x-koha-checkout-session> request header: the token a previous checkout of
+the same patron, by the same user, at the same library returned. An invalid
+or expired token, or one for another patron, user or library, is ignored and
+a new session starts.
+
+Like the legacy checkout page (I<inprocess>, I<debt_confirmed>), the checks
+the legacy page skips after the first checkout are skipped within a session
+(see L<Koha::Item::Availability::Checkout/check>).
+
+=cut
+
+sub _checkout_session {
+    my ( $c, $patron, $library_id ) = @_;
+
+    my $token = $c->req->headers->header('x-koha-checkout-session');
+    return unless $token;
+
+    my $claims = Koha::Token->new->decode_claims($token);
+    return
+           unless ref $claims eq 'HASH'
+        && ( $claims->{purpose}    // '' ) eq 'checkout_session'
+        && ( $claims->{patron_id}  // '' ) eq $patron->id
+        && ( $claims->{user_id}    // '' ) eq $c->stash('koha.user')->id
+        && ( $claims->{library_id} // '' ) eq $library_id
+        && ref $claims->{confirmed} eq 'ARRAY';
+
+    return { confirmed => $claims->{confirmed} };
+}
+
+=head3 _checkout_session_token
+
+    my $token = $c->_checkout_session_token( $patron, $library_id, $confirmed );
+
+Returns a checkout session token (JWT) for the I<$patron>, the user and the
+library, carrying the I<$confirmed> keys. It expires after
+C<CHECKOUT_SESSION_EXPIRY_SECONDS>.
+
+=cut
+
+sub _checkout_session_token {
+    my ( $c, $patron, $library_id, $confirmed ) = @_;
+
+    return Koha::Token->new->encode_claims(
+        {
+            purpose    => 'checkout_session',
+            patron_id  => $patron->id,
+            user_id    => $c->stash('koha.user')->id,
+            library_id => $library_id,
+            confirmed  => $confirmed,
+        },
+        { expires => time + CHECKOUT_SESSION_EXPIRY_SECONDS }
     );
 }
 

@@ -573,6 +573,10 @@ confirmation (the loan period will not be decreased).
 =item I<in_process>: a checkout session is in process (see
 I<IssuingInProcess>), debts are not checked.
 
+=item I<debt_confirmed>: the patron's debt was already confirmed in this
+checkout session: the C<debt> confirmation is not asked again (see
+L<Koha::Item::Availability::Checkout::Result/preconfirm>).
+
 =item I<overrides>: hashref of blocker keys to override, or C<< { any => 1 } >>
 for all of them. Only honoured if the I<user> has the I<force_checkout>
 permission (see L</RULES>). It can also carry C<high_holds>, which overrides
@@ -662,6 +666,9 @@ sub check {
             messages     => $messages     // {},
         }
     );
+
+    # The patron's debt was already confirmed in this checkout session
+    $result->preconfirm('debt') if $params->{debt_confirmed};
 
     if ( $interface eq 'opac' ) {
         $class->_apply_public_rules($result);

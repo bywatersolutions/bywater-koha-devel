@@ -58,7 +58,8 @@ Constructor.
 sub new {
     my ($class) = @_;
     my $self = $class->SUPER::new();
-    $self->{forced} = {};
+    $self->{forced}       = {};
+    $self->{preconfirmed} = {};
     return $self;
 }
 
@@ -185,6 +186,29 @@ sub promote_confirmation {
     return $self;
 }
 
+=head3 preconfirm
+
+    $result->preconfirm( $key );
+
+Turns the I<$key> confirmation, if present, into a warning, because it was
+already confirmed (e.g. the patron's debt, earlier in the checkout session).
+It is still passed to AddIssue as a confirmation (see
+L</legacy_override_params>), as the legacy checkout page does.
+
+=cut
+
+sub preconfirm {
+    my ( $self, $key ) = @_;
+
+    return $self unless exists $self->{confirmations}->{$key};
+
+    my $payload = delete $self->{confirmations}->{$key};
+    $self->{preconfirmed}->{$key} = $payload;
+    $self->add_warning( $key => $payload );
+
+    return $self;
+}
+
 =head3 relax_blocker
 
     $result->relax_blocker( $key );
@@ -234,7 +258,8 @@ sub forced {
         }
     );
 
-Returns the CanBookBeIssued (UPPERCASE) keys of the confirmations, and of the
+Returns the CanBookBeIssued (UPPERCASE) keys of the confirmations (including
+the preconfirmed ones), and of the
 blockers plus the forced keys, as expected by AddIssue's I<confirmations> and
 I<forced> parameters (used for logging the overrides).
 
@@ -246,8 +271,11 @@ sub legacy_override_params {
     my $class = 'Koha::Item::Availability::Checkout';
 
     return {
-        confirmations => [ sort map { $class->legacy_from_key($_) } keys %{ $self->{confirmations} } ],
-        forced        =>
+        confirmations => [
+            sort map { $class->legacy_from_key($_) }
+                ( keys %{ $self->{confirmations} }, keys %{ $self->{preconfirmed} } )
+        ],
+        forced =>
             [ sort map { $class->legacy_from_key($_) } ( keys %{ $self->{blockers} }, keys %{ $self->{forced} } ) ],
     };
 }

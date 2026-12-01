@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 122;
+use Test::More tests => 123;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -1084,6 +1084,120 @@ subtest 'add() high holds tests' => sub {
         ->json_has( '/warnings/high_holds', 'high_holds does not require force_checkout' );
     $t->get_ok( $avail_url => { 'x-koha-override' => 'any' } )
         ->json_has( '/confirms/high_holds', 'any requires force_checkout for high holds' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'add() checkout session tests' => sub {
+
+    plan tests => 16;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'AllowFineOverride', 1 );
+    t::lib::Mocks::mock_preference( 'noissuescharge',    5 );
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => { maxissueqty => 10, issuelength => 7 },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $category = $builder->build_object(
+        {
+            class => 'Koha::Patron::Categories',
+            value => {
+                category_type                          => 'A',
+                noissuescharge                         => undef,
+                noissueschargeguarantees               => undef,
+                noissueschargeguarantorswithguarantees => undef,
+            }
+        }
+    );
+    my $new_patron = sub {
+        return $builder->build_object(
+            { class => 'Koha::Patrons', value => { flags => 0, categorycode => $category->id } } );
+    };
+    my $add_debt = sub {
+        $_[0]->account->add_debit( { amount => 10, interface => 'intranet', type => 'MANUAL' } );
+    };
+
+    # Checks out a new item, confirming what is asked if $confirm. Returns
+    # [ status of the first request, session token returned ]
+    my $checkout = sub {
+        my ( $patron, $session, $confirm ) = @_;
+        my $item    = $builder->build_sample_item( { library => $library->id } );
+        my $headers = $session ? { 'x-koha-checkout-session' => $session } : {};
+        my $body    = { item_id => $item->id, patron_id => $patron->id };
+        my $res     = $t->ua->post( $url => $headers => json => $body )->result;
+        my $first   = $res->code;
+        if ( $first == 412 && $confirm ) {
+            my $token = $res->json->{confirmation_token};
+            $res = $t->ua->post( "$url?confirmation=$token" => $headers => json => $body )->result;
+        }
+        return [ $first, $res->headers->header('x-koha-checkout-session') ];
+    };
+
+    # IssuingInProcess disabled: the debt is asked once per session
+    t::lib::Mocks::mock_preference( 'IssuingInProcess', 0 );
+
+    my $patron = $new_patron->();
+    $add_debt->($patron);
+
+    my ( $status, $session ) = @{ $checkout->( $patron, undef, 'confirm' ) };
+    is( $status, 412, 'The debt needs confirmation' );
+    ok( $session, 'The checkout returns a checkout session token' );
+
+    my $next;
+    ( $status, $next ) = @{ $checkout->( $patron, $session ) };
+    is( $status, 201, 'Within the session, the confirmed debt is not asked again' );
+    ok( $next, 'A new token is returned' );
+
+    is( $checkout->( $patron, $next )->[0],     201, 'The new token keeps the session going' );
+    is( $checkout->($patron)->[0],              412, 'Without the token, the debt is asked again' );
+    is( $checkout->( $patron, 'garbage' )->[0], 412, 'An invalid token is ignored' );
+
+    my $other = $new_patron->();
+    $add_debt->($other);
+    is( $checkout->( $other, $session )->[0], 412, 'Sessions are bound to the patron' );
+
+    my $item = $builder->build_sample_item( { library => $library->id } );
+    $t->get_ok( "$url/availability?patron_id="
+            . $patron->id
+            . "&item_id="
+            . $item->id => { 'x-koha-checkout-session' => $session } )
+        ->status_is(200)
+        ->json_hasnt( '/confirms/debt', 'The availability check takes the session' )
+        ->json_has( '/warnings/debt', 'The debt is reported as a warning' );
+
+    # Debt that appears mid-session is asked once
+    $patron = $new_patron->();
+    ( $status, $session ) = @{ $checkout->( $patron, undef ) };
+    is( $status, 201, 'No debt, checked out' );
+    $add_debt->($patron);
+    ( $status, $session ) = @{ $checkout->( $patron, $session, 'confirm' ) };
+    is( $status,                               412, 'Debt that appears mid-session needs confirmation' );
+    is( $checkout->( $patron, $session )->[0], 201, 'Once confirmed, it is not asked again' );
+
+    # IssuingInProcess enabled: within a session, the debt is not checked
+    t::lib::Mocks::mock_preference( 'IssuingInProcess', 1 );
+
+    $patron = $new_patron->();
+    ( $status, $session ) = @{ $checkout->( $patron, undef ) };
+    $add_debt->($patron);
+    is( $checkout->( $patron, $session )->[0], 201, 'With IssuingInProcess, the debt is not checked in a session' );
 
     $schema->storage->txn_rollback;
 };
