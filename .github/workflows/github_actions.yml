@@ -517,6 +517,17 @@ jobs:
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+            # apt.tools replaces apt2. Until apt2's DNS moves to it, both get every build, and neither may
+            # fail the job: the release notes and custom codebase rebases only run if build-debs succeeds
+            - name: Publish to aptly
+              uses: bywatersolutions/koha-import-github-releases@master
+              continue-on-error: true
+              with:
+                distribution: ${{ steps.extracted_variables.outputs.MAJOR_MINOR_VERSION }}-${{ steps.extracted_variables.outputs.SHORTNAME }}
+                directory: /tmp/debs
+                username: ${{ secrets.APTLY_API_USER }}
+                password: ${{ secrets.APTLY_API_PASSWORD }}
+
             - uses: bywatersolutions/action-slack@v3
               with:
                 status: ${{ job.status }}
@@ -555,6 +566,7 @@ jobs:
               shell: bash
 
             - name: Notify package importer
+              continue-on-error: true
               run: |
                 curl --insecure --fail -w "\nHTTP Response Code: %{http_code}\n" "https://apt2.bywatersolutions.com/?tag=${{ steps.extracted_variables.outputs.TAG_NAME }}&t=${{ secrets.KOHA_IMPORT_GITHUB_RELEASES_TOKEN }}"
               shell: bash
