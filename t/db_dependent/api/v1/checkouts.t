@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 125;
+use Test::More tests => 126;
 use Test::MockModule;
 use Test::Mojo;
 use t::lib::Mocks;
@@ -1410,6 +1410,57 @@ subtest 'add() remember confirmations tests' => sub {
     ok( Koha::Holds->find($hold_id), 'The hold is kept' );
     ( $item, $hold_id ) = $item_on_hold->();
     is( $checkout->( $patron, $item, $session )->[0], 412, 'Without an action, the hold confirmation is asked again' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest "add() fulfills the patron's own recall" => sub {
+
+    plan tests => 6;
+
+    $schema->storage->txn_begin;
+
+    t::lib::Mocks::mock_preference( 'UseRecalls', 'opac' );
+
+    Koha::CirculationRules->set_rules(
+        {
+            branchcode   => undef,
+            categorycode => undef,
+            itemtype     => undef,
+            rules        => { maxissueqty => 10, issuelength => 7, recalls_allowed => 10 },
+        }
+    );
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries', value => { pickup_location => 1 } } );
+
+    # flags => 2: all circulate permissions
+    my $librarian =
+        $builder->build_object( { class => 'Koha::Patrons', value => { flags => 2, branchcode => $library->id } } );
+    see_all_patrons($librarian);
+    $librarian->set_password( { password => $password, skip_validation => 1 } );
+    my $url = "//" . $librarian->userid . ":$password@/api/v1/checkouts";
+
+    my $patron = build_patron();
+
+    for my $item_level ( 1, 0 ) {
+        my $item   = $builder->build_sample_item( { library => $library->id } );
+        my $recall = Koha::Recall->new(
+            {
+                patron_id         => $patron->id,
+                biblio_id         => $item->biblionumber,
+                item_id           => $item_level ? $item->id : undef,
+                item_level        => $item_level,
+                pickup_library_id => $library->id,
+            }
+        )->store;
+        $recall->set_waiting( { item => $item } );
+
+        $t->post_ok( $url => json => { item_id => $item->id, patron_id => $patron->id } )->status_is(201);
+        is(
+            $recall->get_from_storage->status, 'fulfilled',
+            ( $item_level ? 'An item level' : 'A record level' ) . ' recall of the patron is fulfilled'
+        );
+    }
 
     $schema->storage->txn_rollback;
 };

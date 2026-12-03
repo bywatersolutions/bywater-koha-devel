@@ -378,7 +378,7 @@ C<< { booking_id } >>.
 (I<ONSITE_CHECKOUT_WILL_BE_SWITCHED>). Payload: C<1>.
 
 =item C<recall_for_patron> (I<RECALLED> message): the item fills a recall
-placed by this patron. Payload: the recall id.
+placed by this patron (item-level). Payload: C<< { recall_id } >>.
 
 =back
 
@@ -871,6 +871,10 @@ sub _warning_payload {
 
     if ( $legacy_key eq 'BOOKED' ) {
         return { booking_id => $value->id };
+    }
+
+    if ( $legacy_key eq 'RECALLED' ) {
+        return { recall_id => $value };
     }
 
     return $value;

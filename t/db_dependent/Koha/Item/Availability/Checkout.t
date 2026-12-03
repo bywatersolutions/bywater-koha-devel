@@ -272,7 +272,7 @@ subtest 'key mapping tests' => sub {
     # Warnings
     is( $w->{other_charges},                    '1.00', 'other_charges' );
     is( $w->{onsite_checkout_will_be_switched}, 1,      'onsite_checkout_will_be_switched' );
-    is( $w->{recall_for_patron},                3,      'RECALLED message is recall_for_patron' );
+    is_deeply( $w->{recall_for_patron},     { recall_id => 3 },         'RECALLED message is recall_for_patron' );
     is_deeply( $w->{returned_from_another}, { patron_id => $user->id }, 'returned_from_another' );
     is_deeply(
         $w->{linked_account_hold_pickup}, { hold_id => 1, patron_id => 2 },
