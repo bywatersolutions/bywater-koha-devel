@@ -51,6 +51,16 @@
                         </span>
                         <span v-else-if="entry._status === 'error'">
                             {{ $__("Not checked out:") }} {{ entry._error }}
+                            <a
+                                v-if="
+                                    entry._unknown_barcode && fastCatalogingUrl
+                                "
+                                class="btn btn-default btn-xs fast-cataloging"
+                                :href="fastCatalogingUrl(entry)"
+                                @click.prevent="$emit('fast-cataloging', entry)"
+                                ><i class="fa fa-plus"></i>
+                                {{ $__("Add record using fast cataloging") }}</a
+                            >
                         </span>
                         <span v-else-if="entry._status === 'blocked'">
                             {{ $__("Blocked") }}
@@ -118,7 +128,14 @@ export default {
             type: Boolean,
             default: false,
         },
+        // The fast cataloging link of an unknown barcode, if the user can
+        // add records with fast cataloging
+        fastCatalogingUrl: {
+            type: Function,
+            default: null,
+        },
     },
+    emits: ["fast-cataloging"],
     setup(props) {
         function biblio(entry) {
             return entry.checkout?.item?.biblio || null;

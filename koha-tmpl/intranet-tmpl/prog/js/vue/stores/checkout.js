@@ -204,6 +204,66 @@ export const useCheckoutStore = defineStore("checkout", () => {
         return _attempt(entry);
     }
 
+    // Fast cataloging (unknown barcode): the page is left to add the record
+    // and the item, and checks the item out when back. What the page holds
+    // in memory is handed over through the tab's sessionStorage, as the
+    // legacy page keeps the sticky due date in the session
+    const FAST_CATALOGING_KEY = "koha.checkout.fast_cataloging";
+
+    function fastCatalogingUrl(entry) {
+        const params = new URLSearchParams({
+            frameworkcode: "FA",
+            barcode: entry._barcode,
+            circborrowernumber: patronId,
+        });
+        if (libraryId) params.set("branch", libraryId);
+        return "/cgi-bin/koha/cataloguing/addbiblio.pl?" + params.toString();
+    }
+
+    /**
+     * Leave the page to add the record and the item of an unknown barcode.
+     * The checkout settings and session are kept for the way back.
+     */
+    function startFastCataloging(entry) {
+        try {
+            sessionStorage.setItem(
+                FAST_CATALOGING_KEY,
+                JSON.stringify({
+                    patron_id: patronId,
+                    barcode: entry._barcode,
+                    settings: { ...settings },
+                    session: sessionToken.value,
+                    // Set by the page the cataloging returns to (see
+                    // circulation.tt): an abandoned attempt is not resumed
+                    ready: false,
+                })
+            );
+        } catch (e) {
+            // No storage: the item is not checked out automatically when back
+        }
+        window.location.href = fastCatalogingUrl(entry);
+    }
+
+    /**
+     * Back from fast cataloging: restores the settings and the session and
+     * returns the barcode to check out, if the item was just added for this
+     * patron. The hand-over is consumed whatever its state.
+     */
+    function resumeFastCataloging() {
+        let handover = null;
+        try {
+            handover = JSON.parse(sessionStorage.getItem(FAST_CATALOGING_KEY));
+            sessionStorage.removeItem(FAST_CATALOGING_KEY);
+        } catch (e) {
+            return null;
+        }
+        if (!handover?.ready || handover.patron_id !== patronId) return null;
+
+        Object.assign(settings, handover.settings || {});
+        if (handover.session) sessionToken.value = handover.session;
+        return handover.barcode || null;
+    }
+
     /**
      * The user decided not to check the item out.
      */
@@ -304,6 +364,9 @@ export const useCheckoutStore = defineStore("checkout", () => {
             applyPolicy(data.policy);
         }
 
+        // Unknown barcode: the record can be added with fast cataloging
+        if (error.status === 404) entry._unknown_barcode = true;
+
         const message =
             error.status === 404
                 ? $__("No item with barcode: %s").replace("%s", entry._barcode)
@@ -378,5 +441,8 @@ export const useCheckoutStore = defineStore("checkout", () => {
         override,
         checkoutOnsite,
         dismiss,
+        fastCatalogingUrl,
+        startFastCataloging,
+        resumeFastCataloging,
     };
 });

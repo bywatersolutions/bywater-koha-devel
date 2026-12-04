@@ -18,11 +18,12 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 4;
+use Test::More tests => 5;
 
 use t::lib::TestBuilder;
 use t::lib::Mocks;
 
+use Koha::BiblioFrameworks;
 use Koha::Database;
 
 BEGIN {
@@ -121,6 +122,47 @@ subtest 'checkout settings tests' => sub {
             is( $hashref->{$key}, $value, "$key follows $settings->{$key} ($value)" );
         }
     }
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'fast_cataloging tests' => sub {
+
+    plan tests => 4;
+
+    $schema->storage->txn_begin;
+
+    my $library = $builder->build_object( { class => 'Koha::Libraries' } );
+    my $user    = $builder->build_object( { class => 'Koha::Patrons', value => { flags => 0 } } );
+
+    my $fast_cataloging = sub {
+        return Koha::Module::Policy::Checkout->new( { user => $user, library => $library->branchcode } )
+            ->to_hashref->{checkout}->{fast_cataloging};
+    };
+
+    Koha::BiblioFrameworks->search( { frameworkcode => 'FA' } )->delete;
+    my $framework = $builder->build_object(
+        { class => 'Koha::BiblioFrameworks', value => { frameworkcode => 'FA', is_fast_add => 1 } } );
+
+    is( $fast_cataloging->(), 0, 'Not without the permission' );
+
+    $builder->build(
+        {
+            source => 'UserPermission',
+            value  => {
+                borrowernumber => $user->borrowernumber,
+                module_bit     => 9,
+                code           => 'fast_cataloging',
+            },
+        }
+    );
+    is( $fast_cataloging->(), 1, 'With the permission and the FA framework' );
+
+    $framework->is_fast_add(0)->store;
+    is( $fast_cataloging->(), 0, 'Not if FA is not a fast add framework' );
+
+    $framework->delete;
+    is( $fast_cataloging->(), 0, 'Not without the FA framework' );
 
     $schema->storage->txn_rollback;
 };

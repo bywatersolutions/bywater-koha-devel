@@ -183,6 +183,87 @@ describe("Circulation - Check out", () => {
         });
     });
 
+    it("offers fast cataloging for an unknown barcode and checks the item out when back", () => {
+        const barcode = `FAST-${Date.now()}`;
+        const handoverKey = "koha.checkout.fast_cataloging";
+
+        createPatron().then(patron => {
+            createItem().then(({ item }) => {
+                visitCheckout(patron);
+                checkout(barcode).its("response.statusCode").should("eq", 404);
+
+                cy.get("#checkouts-session-table tbody tr")
+                    .first()
+                    .find("a.fast-cataloging")
+                    .should("contain", "Add record using fast cataloging")
+                    .and("have.attr", "href")
+                    .and("contain", "/cgi-bin/koha/cataloguing/addbiblio.pl?")
+                    .and("contain", "frameworkcode=FA")
+                    .and("contain", `barcode=${barcode}`)
+                    .and("contain", `circborrowernumber=${patron.patron_id}`);
+
+                cy.get("#checkouts-session-table a.fast-cataloging").click();
+                cy.location("pathname").should(
+                    "eq",
+                    "/cgi-bin/koha/cataloguing/addbiblio.pl"
+                );
+
+                // The page hands its state over, not ready until the
+                // cataloging is done
+                cy.window().then(win => {
+                    const handover = JSON.parse(
+                        win.sessionStorage.getItem(handoverKey)
+                    );
+                    expect(handover.patron_id).to.eq(patron.patron_id);
+                    expect(handover.barcode).to.eq(barcode);
+                    expect(handover.ready).to.eq(false);
+                });
+
+                // An abandoned fast cataloging is not resumed, and is
+                // forgotten
+                visitCheckout(patron);
+                cy.get("#checkouts-session-table tbody tr").should(
+                    "have.length",
+                    0
+                );
+                cy.window().then(win => {
+                    expect(win.sessionStorage.getItem(handoverKey)).to.eq(null);
+                });
+
+                // The item is added, and the page cataloging returns to
+                // marks the hand-over ready (see circulation.tt)
+                dbQuery("UPDATE items SET barcode=? WHERE itemnumber=?", [
+                    barcode,
+                    item.item_id,
+                ]);
+                cy.window().then(win => {
+                    win.sessionStorage.setItem(
+                        handoverKey,
+                        JSON.stringify({
+                            patron_id: patron.patron_id,
+                            barcode,
+                            settings: {},
+                            session: null,
+                            ready: true,
+                        })
+                    );
+                });
+                cy.visit(
+                    `/cgi-bin/koha/circ/checkout.pl?borrowernumber=${patron.patron_id}`
+                );
+                cy.wait("@checkout")
+                    .its("response.statusCode")
+                    .should("eq", 201);
+                cy.get("#checkouts-session-table tbody tr")
+                    .should("have.length", 1)
+                    .first()
+                    .should("contain", barcode)
+                    .and("contain", "Checked out");
+                checkedOutTo(item).should("eq", patron.patron_id);
+            });
+        });
+    });
+
     it("asks for confirmation and checks out once confirmed", () => {
         createPatron().then(patron => {
             createCheckout().then(({ item, patron: other }) => {

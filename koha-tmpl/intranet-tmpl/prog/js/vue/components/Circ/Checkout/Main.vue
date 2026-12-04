@@ -35,12 +35,16 @@
             :checkouts="checkouts"
             :library-name="store.libraryName"
             :audio-alerts="!!policy.global?.audio_alerts"
+            :fast-cataloging-url="
+                policy.fast_cataloging ? store.fastCatalogingUrl : null
+            "
+            @fast-cataloging="store.startFastCataloging"
         />
     </div>
 </template>
 
 <script>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useCheckoutStore } from "../../../stores/checkout.js";
 import BarcodeInput from "./BarcodeInput.vue";
@@ -130,6 +134,12 @@ export default {
         function onDismiss(entry) {
             store.dismiss(entry);
         }
+
+        // Back from fast cataloging: check the added item out
+        onMounted(() => {
+            const barcode = store.resumeFastCataloging();
+            if (barcode) onBarcodeScan(barcode);
+        });
 
         return {
             store,

@@ -1345,6 +1345,22 @@
                 if (referrerSplit[1] && referrerSplit[1].match(/frameworkcode=FA&circborrowernumber=/)) {
                     let urlParams = new URLSearchParams(window.location.search);
                     let barcode = urlParams.get("barcode");
+
+                    // Fast cataloging started from the new checkout page
+                    // (circ/checkout.pl): it checks the item out itself
+                    try {
+                        const key = "koha.checkout.fast_cataloging";
+                        const handover = JSON.parse(sessionStorage.getItem(key));
+                        if (handover && String(handover.patron_id) === urlParams.get("borrowernumber") && handover.barcode === barcode) {
+                            handover.ready = true;
+                            sessionStorage.setItem(key, JSON.stringify(handover));
+                            window.location.replace("/cgi-bin/koha/circ/checkout.pl?borrowernumber=" + encodeURIComponent(handover.patron_id));
+                            return;
+                        }
+                    } catch (e) {
+                        // No storage: check the item out here
+                    }
+
                     $("#barcode").val(barcode);
                     $("#mainform").submit();
                 }

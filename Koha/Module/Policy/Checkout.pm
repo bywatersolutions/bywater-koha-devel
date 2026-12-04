@@ -21,6 +21,7 @@ use Modern::Perl;
 use base 'Koha::Module::Policy';
 
 use C4::Context;
+use Koha::BiblioFrameworks;
 use Koha::Item::Availability::Checkout;
 
 =head1 NAME
@@ -66,6 +67,10 @@ override the blockers (I<circulate.force_checkout> permission)
 L<Koha::Item::Availability::Checkout> applies the I<overrides>. The hold
 blockers are listed when I<AllowHoldCheckoutOverride> is disabled.
 
+=item B<fast_cataloging> - A record can be added with fast cataloging for an
+unknown barcode: the I<FA> framework exists and is a fast add framework, and
+the user has the I<editcatalogue.fast_cataloging> permission
+
 =back
 
 =head1 API
@@ -110,7 +115,27 @@ sub _build_hashref {
         onsite_checkouts           => $pref->('OnSiteCheckouts'),
         onsite_checkout_auto_check => $pref->('OnSiteCheckoutAutoCheck'),
         onsite_checkouts_force     => $pref->('OnSiteCheckoutsForce'),
+
+        fast_cataloging => $self->_boolean( $self->_fast_cataloging ),
     };
+}
+
+=head3 _fast_cataloging
+
+Whether the user can add a record with fast cataloging, as the legacy
+checkout page offers for an unknown barcode.
+
+=cut
+
+sub _fast_cataloging {
+    my ($self) = @_;
+
+    return 0
+        unless $self->user->has_permission( { editcatalogue => 'fast_cataloging' } );
+
+    my $framework = Koha::BiblioFrameworks->find('FA');
+
+    return $framework && $framework->is_fast_add ? 1 : 0;
 }
 
 =head1 AUTHOR

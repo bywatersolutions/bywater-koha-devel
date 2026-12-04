@@ -32,6 +32,12 @@ properties:
     description: |
       Blocked checkouts can still be on-site checkouts (OnSiteCheckoutsForce): the
       blockers are relaxed for on-site checkouts
+  fast_cataloging:
+    type: boolean
+    description: |
+      A record can be added with fast cataloging for an unknown barcode: the FA
+      framework exists and is a fast add framework, and the user has the
+      editcatalogue.fast_cataloging permission
 required:
   - force_checkout
   - unforceable_blockers
@@ -41,4 +47,5 @@ required:
   - onsite_checkouts
   - onsite_checkout_auto_check
   - onsite_checkouts_force
+  - fast_cataloging
 additionalProperties: false
