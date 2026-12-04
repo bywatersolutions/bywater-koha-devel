@@ -18,7 +18,7 @@
 use Modern::Perl;
 
 use Test::NoWarnings;
-use Test::More tests => 25;
+use Test::More tests => 26;
 use t::lib::Dates;
 use t::lib::TestBuilder;
 use t::lib::Mocks;
@@ -303,6 +303,50 @@ subtest 'filter_by_current() and filter_by_finished() tests' => sub {
     is( $finished_recalls->next->status, 'cancelled', 'Resultset correctly includes cancelled recall' );
     is( $finished_recalls->next->status, 'expired',   'Resultset correctly includes expired recall' );
     is( $finished_recalls->next->status, 'fulfilled', 'Resultset correctly includes fulfilled recall' );
+
+    $schema->storage->txn_rollback;
+};
+
+subtest 'move_recall() without a recall_id tests' => sub {
+
+    plan tests => 5;
+
+    $schema->storage->txn_begin;
+
+    my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $item   = $builder->build_sample_item();
+
+    my $recall = $builder->build_object(
+        {
+            class => 'Koha::Recalls',
+            value => {
+                patron_id  => $patron->id,
+                biblio_id  => $item->biblionumber,
+                item_id    => undef,
+                item_level => 0,
+                status     => 'requested',
+                completed  => 0,
+            }
+        }
+    );
+
+    is(
+        Koha::Recalls->move_recall( { action => 'cancel', item => $item, borrowernumber => $patron->id } ),
+        'no recall_id provided', 'Cancelling requires a recall_id'
+    );
+    ok( $recall->get_from_storage->requested, 'The recall is untouched' );
+
+    my $other_patron = $builder->build_object( { class => 'Koha::Patrons' } );
+    is(
+        Koha::Recalls->move_recall( { item => $item, borrowernumber => $other_patron->id } ),
+        'no action provided', 'Nothing to fulfill for a patron without recalls'
+    );
+
+    is(
+        Koha::Recalls->move_recall( { item => $item, borrowernumber => $patron->id } ),
+        'fulfilled', 'The record-level recall of the patron is fulfilled'
+    );
+    ok( $recall->get_from_storage->fulfilled, 'The recall is fulfilled' );
 
     $schema->storage->txn_rollback;
 };

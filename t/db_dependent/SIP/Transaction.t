@@ -1529,7 +1529,7 @@ subtest item_circulation_status => sub {
 };
 
 subtest do_checkout_with_recalls => sub {
-    plan tests => 7;
+    plan tests => 9;
 
     my $library = $builder->build_object( { class => 'Koha::Libraries' } );
     my $patron  = $builder->build_object(
@@ -1629,6 +1629,28 @@ subtest do_checkout_with_recalls => sub {
     is( $patron->checkouts->count, 1, 'Checkout was done because recalled item was allocated to them' );
     $recall2 = Koha::Recalls->find( $recall2->id );
     is( $recall2->status, 'fulfilled', 'Recall is fulfilled by checked out item' );
+
+    # A record-level recall of the SIP patron, not waiting yet
+    t::lib::Mocks::mock_preference( 'AllowMultipleIssuesOnABiblio', 1 );
+    my $item2 = $builder->build_sample_item( { biblionumber => $item->biblionumber, library => $library->branchcode } );
+    my $recall3 = Koha::Recall->new(
+        {
+            patron_id         => $patron->borrowernumber,
+            created_date      => \'NOW()',
+            biblio_id         => $item->biblio->biblionumber,
+            pickup_library_id => $library->branchcode,
+            item_id           => undef,
+            expiration_date   => undef,
+            item_level        => 0
+        }
+    )->store;
+
+    $co_transaction = C4::SIP::ILS::Transaction::Checkout->new();
+    $co_transaction->patron($sip_patron);
+    $co_transaction->item( C4::SIP::ILS::Item->new( $item2->barcode ) );
+    $co_transaction->do_checkout();
+    is( $patron->checkouts->count,          2,           'Checkout was done for another item of the record' );
+    is( $recall3->get_from_storage->status, 'fulfilled', 'Record-level recall is fulfilled by checked out item' );
 };
 
 subtest 'Checkin message' => sub {
