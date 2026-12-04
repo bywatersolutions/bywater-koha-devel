@@ -238,8 +238,10 @@ If the recall is requested/overdue, they have the option of cancelling the recal
 If the recall is waiting, they also have the option of reverting the waiting status.
 
 We can also fulfill the recall here if the recall is placed by this borrower.
+It is looked up from the item and the borrowernumber, so no recall_id is
+needed for that (e.g. a record-level recall the item fills).
 
-recall_id = ID of the recall to perform the action on
+recall_id = ID of the recall to perform the action on (required to cancel or revert)
 action = either cancel or revert
 item = item object that the patron is attempting to check out
 borrowernumber = borrowernumber of the patron that is attemptig to check out
@@ -249,11 +251,15 @@ borrowernumber = borrowernumber of the patron that is attemptig to check out
 sub move_recall {
     my ( $self, $params ) = @_;
 
-    my $recall_id = $params->{recall_id};
-    my $action    = $params->{action};
-    return 'no recall_id provided' if ( !defined $recall_id );
+    my $recall_id      = $params->{recall_id};
+    my $action         = $params->{action};
     my $item           = $params->{item};
     my $borrowernumber = $params->{borrowernumber};
+
+    # Without a recall_id there is nothing to cancel or revert, but the
+    # recall of the patron the item fills can still be looked up
+    return 'no recall_id provided'
+        if !defined $recall_id && ( $action || !( $item && $borrowernumber ) );
 
     my $message = 'no action provided';
 
