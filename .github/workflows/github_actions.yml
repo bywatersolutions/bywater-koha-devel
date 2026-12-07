@@ -493,8 +493,7 @@ jobs:
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-            # apt.tools replaces apt2. Until apt2's DNS moves to it, both get every build, and neither may
-            # fail the job: the release notes and custom codebase rebases only run if build-debs succeeds
+            # Must not fail the job: the release notes and custom codebase rebases only run if build-debs succeeds
             - name: Publish to aptly
               uses: bywatersolutions/koha-import-github-releases@master
               continue-on-error: true
@@ -536,16 +535,6 @@ jobs:
                   }
               env:
                 SLACK_WEBHOOK_URL: ${{ secrets.SLACK_KYLE_WEBHOOK }}
-
-            - name: Sleep for 30 seconds
-              run: sleep 30s
-              shell: bash
-
-            - name: Notify package importer
-              continue-on-error: true
-              run: |
-                curl --insecure --fail -w "\nHTTP Response Code: %{http_code}\n" "https://apt2.bywatersolutions.com/?tag=${{ steps.extracted_variables.outputs.TAG_NAME }}&t=${{ secrets.KOHA_IMPORT_GITHUB_RELEASES_TOKEN }}"
-              shell: bash
 
 
     lock-release-branch:
