@@ -528,6 +528,7 @@ jobs:
                 password: ${{ secrets.APTLY_API_PASSWORD }}
 
             - uses: bywatersolutions/action-slack@v3
+              continue-on-error: true
               with:
                 status: ${{ job.status }}
                 fields: ref,workflow # selectable (default: repo,message)
@@ -536,6 +537,7 @@ jobs:
               if: failure() # Only notify on job failures.
 
             - uses: bywatersolutions/action-slack@v3
+              continue-on-error: true
               with:
                 status: ${{ job.status }}
                 fields: ref,workflow # selectable (default: repo,message)
@@ -544,6 +546,7 @@ jobs:
               if: always() # Pick up events even if the job fails or is canceled.
 
             - uses: bywatersolutions/action-slack@v3
+              continue-on-error: true
               with:
                 status: custom
                 fields: all
