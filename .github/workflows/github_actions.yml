@@ -517,7 +517,18 @@ jobs:
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+            # Must not fail the job: the release notes and custom codebase rebases only run if build-debs succeeds
+            - name: Publish to aptly
+              uses: bywatersolutions/koha-import-github-releases@master
+              continue-on-error: true
+              with:
+                distribution: ${{ steps.extracted_variables.outputs.MAJOR_MINOR_VERSION }}-${{ steps.extracted_variables.outputs.SHORTNAME }}
+                directory: /tmp/debs
+                username: ${{ secrets.APTLY_API_USER }}
+                password: ${{ secrets.APTLY_API_PASSWORD }}
+
             - uses: bywatersolutions/action-slack@v3
+              continue-on-error: true
               with:
                 status: ${{ job.status }}
                 fields: ref,workflow # selectable (default: repo,message)
@@ -526,6 +537,7 @@ jobs:
               if: failure() # Only notify on job failures.
 
             - uses: bywatersolutions/action-slack@v3
+              continue-on-error: true
               with:
                 status: ${{ job.status }}
                 fields: ref,workflow # selectable (default: repo,message)
@@ -534,6 +546,7 @@ jobs:
               if: always() # Pick up events even if the job fails or is canceled.
 
             - uses: bywatersolutions/action-slack@v3
+              continue-on-error: true
               with:
                 status: custom
                 fields: all
@@ -549,15 +562,6 @@ jobs:
                   }
               env:
                 SLACK_WEBHOOK_URL: ${{ secrets.SLACK_KYLE_WEBHOOK }}
-
-            - name: Sleep for 30 seconds
-              run: sleep 30s
-              shell: bash
-
-            - name: Notify package importer
-              run: |
-                curl --insecure --fail -w "\nHTTP Response Code: %{http_code}\n" "https://apt2.bywatersolutions.com/?tag=${{ steps.extracted_variables.outputs.TAG_NAME }}&t=${{ secrets.KOHA_IMPORT_GITHUB_RELEASES_TOKEN }}"
-              shell: bash
 
 
     lock-release-branch:
