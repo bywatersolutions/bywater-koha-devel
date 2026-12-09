@@ -120,7 +120,7 @@ jobs:
                 # against the Perl 5.40 import-method warning regression ( Koha bug 41077 ):
                 # a custom module that imports from a not-yet-loaded package warns under
                 # 5.40, and our Test::NoWarnings-based tests fail when it does.
-                koha_image: [25.11-bookworm, 25.11-trixie]
+                koha_image: [26.05-bookworm, 26.05-trixie]
                 # Four es8 shards hold the bulk of the suite. A separate Zebra shard runs
                 # the few tests that drive the live search UI and need Zebra ( they use
                 # t::lib::Mocks::Zebra ), which can't share an es8 instance with the rest.
@@ -140,7 +140,7 @@ jobs:
                   echo "KOHA_BRANCH=$KOHA_BRANCH" >> $GITHUB_ENV
                   echo "KOHA_IMAGE=${{ matrix.koha_image }}" >> $GITHUB_ENV
                   # misc4dev reads debian/koha-common.install, which bug 40901 removes.
-                  # koha-misc4dev MR !92 fixed that, but the 25.11 koha-testing images still bake
+                  # koha-misc4dev MR !92 fixed that, but the 26.05 koha-testing images still bake
                   # in the older misc4dev, so clone misc4dev main until those images are rebuilt.
                   echo "DEBUG_GIT_REPO_MISC4DEV=yes" >> $GITHUB_ENV
                   echo "DEBUG_GIT_REPO_MISC4DEV_URL=https://gitlab.com/koha-community/koha-misc4dev.git" >> $GITHUB_ENV
@@ -223,7 +223,7 @@ jobs:
             matrix:
                 # Cypress is frontend/JS, so the OS base rarely matters, but run both Debian
                 # 12 ( bookworm ) and Debian 13 ( trixie ) to catch node / asset / browser drift.
-                koha_image: [25.11-bookworm, 25.11-trixie]
+                koha_image: [26.05-bookworm, 26.05-trixie]
         steps:
             - uses: actions/checkout@v1
 
@@ -234,7 +234,7 @@ jobs:
                   echo "KOHA_BRANCH=$KOHA_BRANCH" >> $GITHUB_ENV
                   echo "KOHA_IMAGE=${{ matrix.koha_image }}" >> $GITHUB_ENV
                   # misc4dev reads debian/koha-common.install, which bug 40901 removes.
-                  # koha-misc4dev MR !92 fixed that, but the 25.11 koha-testing images still bake
+                  # koha-misc4dev MR !92 fixed that, but the 26.05 koha-testing images still bake
                   # in the older misc4dev, so clone misc4dev main until those images are rebuilt.
                   echo "DEBUG_GIT_REPO_MISC4DEV=yes" >> $GITHUB_ENV
                   echo "DEBUG_GIT_REPO_MISC4DEV_URL=https://gitlab.com/koha-community/koha-misc4dev.git" >> $GITHUB_ENV
@@ -270,11 +270,11 @@ jobs:
 
             - name: Export variables needed by koha-testing-docker
               run: |
-                  echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
+                  echo "KOHA_IMAGE=26.05" >> $GITHUB_ENV
                   echo "LOCAL_USER_ID=$(id -u)" >> $GITHUB_ENV
                   echo "SYNC_REPO=$GITHUB_WORKSPACE" >> $GITHUB_ENV
                   # misc4dev reads debian/koha-common.install, which bug 40901 removes.
-                  # koha-misc4dev MR !92 fixed that, but the 25.11 koha-testing images still bake
+                  # koha-misc4dev MR !92 fixed that, but the 26.05 koha-testing images still bake
                   # in the older misc4dev, so clone misc4dev main until those images are rebuilt.
                   echo "DEBUG_GIT_REPO_MISC4DEV=yes" >> $GITHUB_ENV
                   echo "DEBUG_GIT_REPO_MISC4DEV_URL=https://gitlab.com/koha-community/koha-misc4dev.git" >> $GITHUB_ENV
@@ -668,7 +668,7 @@ jobs:
               run: ls -alh
 
             - name: Build the Docker image
-              run: cd koha-docker; docker build --tag quay.io/bywatersolutions/koha:${{ steps.extracted_variables.outputs.SHORTNAME }}-${{ steps.extracted_variables.outputs.KOHA_MAJOR_MINOR }}-latest --tag quay.io/bywatersolutions/koha:${{ steps.extracted_variables.outputs.KOHA_BRANCH }} --build-arg KOHA_COMMON_DEB_URL=${{ steps.extracted_variables.outputs.DEB_URL }} --build-arg KOHA_VERSION=25.11 .
+              run: cd koha-docker; docker build --tag quay.io/bywatersolutions/koha:${{ steps.extracted_variables.outputs.SHORTNAME }}-${{ steps.extracted_variables.outputs.KOHA_MAJOR_MINOR }}-latest --tag quay.io/bywatersolutions/koha:${{ steps.extracted_variables.outputs.KOHA_BRANCH }} --build-arg KOHA_COMMON_DEB_URL=${{ steps.extracted_variables.outputs.DEB_URL }} --build-arg KOHA_VERSION=26.05 .
 
             - name: Log in to Docker Hub
               env:
@@ -774,14 +774,14 @@ jobs:
                   echo "KOHA_BRANCH=$KOHA_BRANCH" >> $GITHUB_ENV
                   echo "SYNC_REPO=$SYNC_REPO" >> $GITHUB_ENV
                   echo "RUN_TESTS_AND_EXIT=yes" >> $GITHUB_ENV
-                  echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
+                  echo "KOHA_IMAGE=26.05" >> $GITHUB_ENV
 
             - name: Set up koha-testing-docker
               run: |
                   sudo sysctl -w vm.max_map_count=262144
-                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/docker-compose.yml
+                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/docker-compose.yml
                   mkdir -p env
-                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/env/defaults.env
+                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/env/defaults.env
                   cp env/defaults.env .env
                   docker compose pull
                   docker compose -f docker-compose.yml -p koha up --detach
@@ -843,14 +843,14 @@ jobs:
                   echo "KOHA_BRANCH=$KOHA_BRANCH" >> $GITHUB_ENV
                   echo "SYNC_REPO=$SYNC_REPO" >> $GITHUB_ENV
                   echo "RUN_TESTS_AND_EXIT=yes" >> $GITHUB_ENV
-                  echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
+                  echo "KOHA_IMAGE=26.05" >> $GITHUB_ENV
 
             - name: Set up koha-testing-docker
               run: |
                   sudo sysctl -w vm.max_map_count=262144
-                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/docker-compose.yml
+                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/docker-compose.yml
                   mkdir -p env
-                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/env/defaults.env
+                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/env/defaults.env
                   cp env/defaults.env .env
                   docker compose pull
                   docker compose -f docker-compose.yml -p koha up --detach
@@ -912,14 +912,14 @@ jobs:
                   echo "KOHA_BRANCH=$KOHA_BRANCH" >> $GITHUB_ENV
                   echo "SYNC_REPO=$SYNC_REPO" >> $GITHUB_ENV
                   echo "RUN_TESTS_AND_EXIT=yes" >> $GITHUB_ENV
-                  echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
+                  echo "KOHA_IMAGE=26.05" >> $GITHUB_ENV
 
             - name: Set up koha-testing-docker
               run: |
                   sudo sysctl -w vm.max_map_count=262144
-                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/docker-compose.yml
+                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/docker-compose.yml
                   mkdir -p env
-                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/env/defaults.env
+                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/env/defaults.env
                   cp env/defaults.env .env
                   docker compose pull
                   docker compose -f docker-compose.yml -p koha up --detach
@@ -981,14 +981,14 @@ jobs:
                   echo "KOHA_BRANCH=$KOHA_BRANCH" >> $GITHUB_ENV
                   echo "SYNC_REPO=$SYNC_REPO" >> $GITHUB_ENV
                   echo "RUN_TESTS_AND_EXIT=yes" >> $GITHUB_ENV
-                  echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
+                  echo "KOHA_IMAGE=26.05" >> $GITHUB_ENV
 
             - name: Set up koha-testing-docker
               run: |
                   sudo sysctl -w vm.max_map_count=262144
-                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/docker-compose.yml
+                  wget -O docker-compose.yml https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/docker-compose.yml
                   mkdir -p env
-                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/25.11/env/defaults.env
+                  wget -O env/defaults.env https://gitlab.com/koha-community/koha-testing-docker/raw/26.05/env/defaults.env
                   cp env/defaults.env .env
                   docker compose pull
                   docker compose -f docker-compose.yml -p koha up --detach
