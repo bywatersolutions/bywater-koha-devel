@@ -438,7 +438,7 @@ subtest "Placing holds via SIP check CanItemBeReserved" => sub {
 };
 
 subtest do_checkin => sub {
-    plan tests => 14;
+    plan tests => 17;
 
     my $mockILS  = Test::MockObject->new;
     my $server   = { ils => $mockILS };
@@ -512,6 +512,15 @@ subtest do_checkin => sub {
         "Messages show not issued and transferred"
     );
     is( $ci_transaction->item->destination_loc, $library->branchcode, "Item destination correctly set" );
+
+    my $queued_item = $builder->build_sample_item( { library => $library->branchcode } );
+    my $request     = $queued_item->request_transfer( { to => $library2, reason => 'Manual' } );
+
+    my $queued_checkin = C4::SIP::ILS::Transaction::Checkin->new();
+    $queued_checkin->item( C4::SIP::ILS::Item->new( $queued_item->barcode ) );
+    my $queued_result = $queued_checkin->do_checkin( $library->branchcode, undef );
+    is( $queued_result->{messages}->{WasTransfered}, $request->id,          'Report the queued transfer' );
+    is( $queued_checkin->item->destination_loc,      $library2->branchcode, 'Use the queued transfer destination' );
 
     subtest 'Checkin an in transit item' => sub {
 
@@ -711,6 +720,43 @@ subtest do_checkin => sub {
             "The fine is displayed on checkin when show_outstanding_amount is enabled"
         );
 
+    };
+
+    subtest 'Destination is the library the item is transferred to' => sub {
+        plan tests => 3;
+
+        my $home_library     = $builder->build_object( { class => 'Koha::Libraries' } );
+        my $issuing_library  = $builder->build_object( { class => 'Koha::Libraries' } );
+        my $checkin_library  = $builder->build_object( { class => 'Koha::Libraries' } );
+        my $returnbranch_all = { branchcode => undef, itemtype => undef, rule_name => 'returnbranch' };
+
+        t::lib::Mocks::mock_preference( 'AutomaticItemReturn',     1 );
+        t::lib::Mocks::mock_preference( 'UseBranchTransferLimits', 0 );
+        t::lib::Mocks::mock_preference( 'UseLibraryFloatLimits',   0 );
+        Koha::CirculationRules->set_rule( { %$returnbranch_all, rule_value => 'holdingbranch' } );
+
+        my $item = $builder->build_sample_item(
+            {
+                homebranch    => $home_library->branchcode,
+                holdingbranch => $issuing_library->branchcode,
+            }
+        );
+
+        my $ci_transaction = C4::SIP::ILS::Transaction::Checkin->new();
+        $ci_transaction->item( C4::SIP::ILS::Item->new( $item->barcode ) );
+        $ci_transaction->do_checkin( $checkin_library->branchcode, undef );
+
+        is(
+            $item->get_transfer->tobranch, $issuing_library->branchcode,
+            'The item is transferred to the issuing library'
+        );
+        is( $ci_transaction->alert_type, '04', 'The alert type is transfer to another library' );
+        is(
+            $ci_transaction->item->destination_loc, $issuing_library->branchcode,
+            'The destination is the library of the transfer, not the home library'
+        );
+
+        Koha::CirculationRules->set_rule( { %$returnbranch_all, rule_value => undef } );
     };
 };
 
