@@ -164,7 +164,7 @@ sub do_checkin {
             if !C4::Context->preference('AutomaticItemReturn');
     }
     if ( $messages->{WasTransfered} ) {    # set into transit so tell unit
-        $self->{item}->destination_loc( $item->homebranch );
+        $self->{item}->destination_loc( $messages->{TransferTo} );
         $self->alert_type('04');           # send to other branch
     }
     if ( $messages->{ResFound} || $checkin_blocked_by_holds ) {
@@ -251,7 +251,7 @@ sub patron_id {
     return $self->{patron}->id;
 }
 
-=head1 _get_sort_bin
+=head2 _get_sort_bin
 
 Takes a Koha::Item object and the return branch branchcode as arguments.
 
